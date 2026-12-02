@@ -1,0 +1,135 @@
+//go:build integration
+
+// Run with a real, empty Postgres:
+//
+//	PIEGEN_TEST_DATABASE_URL=postgres://piegen:piegen@localhost:5432/piegen_test?sslmode=disable \
+//	  go test -tags integration ./gateway/internal/...
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/shivemn/piegen/gateway/db"
+	"github.com/shivemn/piegen/gateway/internal/domain"
+)
+
+func openTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	url := os.Getenv("PIEGEN_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("PIEGEN_TEST_DATABASE_URL not set")
+	}
+	conn, err := sql.Open("pgx", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+func migrations(t *testing.T) []Migration {
+	t.Helper()
+	ms, err := ParseMigrations(db.Migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ms
+}
+
+func TestMigrateUpDownUp(t *testing.T) {
+	ctx := context.Background()
+	conn, ms := openTestDB(t), migrations(t)
+
+	if _, err := Migrate(ctx, conn, ms); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	if again, err := Migrate(ctx, conn, ms); err != nil || len(again) != 0 {
+		t.Fatalf("second up should do nothing: %v %v", again, err)
+	}
+	if _, err := Rollback(ctx, conn, ms, len(ms)); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	var tables int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if tables != 0 {
+		t.Fatalf("%d tables left after rolling back", tables)
+	}
+	if _, err := Migrate(ctx, conn, ms); err != nil {
+		t.Fatalf("up after down: %v", err)
+	}
+}
+
+// Many writers at once still produce one unbroken chain.
+func TestAppendLedgerConcurrently(t *testing.T) {
+	ctx := context.Background()
+	conn, ms := openTestDB(t), migrations(t)
+	if _, err := Migrate(ctx, conn, ms); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
+
+	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
+	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
+	mustExec(t, conn, `INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
+		approval_threshold_paise, allowed_payees, valid_from, valid_until, signature)
+		VALUES ('man_1', 1, 'usr_1', 'agt_1', 'groceries', 200000, 80000, 50000, '{grocer@okaxis}',
+		now(), now() + interval '7 days', decode(repeat('33', 64), 'hex'))`)
+
+	const writers = 20
+	for i := range writers {
+		mustExec(t, conn, fmt.Sprintf(`INSERT INTO payment_intents (id, agent_id, mandate_id, mandate_version, idempotency_key, payee_vpa, amount_paise)
+			VALUES ('int_%d', 'agt_1', 'man_1', 1, 'k-%d', 'grocer@okaxis', 100)`, i, i))
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, writers)
+	for i := range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if _, err := AppendLedger(ctx, tx, fmt.Sprintf("int_%d", i), domain.EventSettled, []byte(`{}`), time.Now()); err != nil {
+				_ = tx.Rollback()
+				errs <- err
+				return
+			}
+			errs <- tx.Commit()
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if seq, ok, err := LedgerFirstBrokenSeq(ctx, conn); err != nil || !ok {
+		t.Fatalf("chain broken at %d: %v", seq, err)
+	}
+	var n int
+	if err := conn.QueryRowContext(ctx, `SELECT max(seq) FROM ledger`).Scan(&n); err != nil || n != writers {
+		t.Fatalf("max seq = %d, want %d (%v)", n, writers, err)
+	}
+}
+
+func mustExec(t *testing.T, conn *sql.DB, q string) {
+	t.Helper()
+	if _, err := conn.Exec(q); err != nil {
+		t.Fatalf("%v\n%s", err, q)
+	}
+}

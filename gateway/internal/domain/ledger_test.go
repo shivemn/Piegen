@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -73,5 +74,27 @@ func TestLedgerFieldsAreUnambiguous(t *testing.T) {
 	b := computeHash(zero, 1, "int_a", LedgerEvent("bc"), zero)
 	if a == b {
 		t.Fatal("different fields produced the same hash")
+	}
+}
+
+// The same vector is checked in SQL (db/tests/02_ledger.sql), so the Go
+// writer and the database's own verifier can never drift apart.
+func TestLedgerHashKnownVector(t *testing.T) {
+	at := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	payload := []byte(`{"amount_paise":45000}`)
+	first := NextEntry(nil, "int_test", EventSettled, payload, at)
+	second := NextEntry(&first, "int_test", EventReversed, payload, at)
+
+	for _, c := range []struct {
+		got  Hash
+		want string
+	}{
+		{first.PayloadHash, "822caf6d761342ec7ffb9b75d92dfb44fc82341475e1227db0fa225a914ba5cb"},
+		{first.Hash, "bde9a5f668339fdccd6415870a9192a7f86fb60ffec2f0e141bf57467a43b700"},
+		{second.Hash, "0462597ff9e7953264f4aa335c70c27cad376753c462b7320bcd1aec4e9f8670"},
+	} {
+		if hex.EncodeToString(c.got[:]) != c.want {
+			t.Errorf("got %x, want %s", c.got, c.want)
+		}
 	}
 }
