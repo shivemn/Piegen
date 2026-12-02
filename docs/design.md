@@ -82,7 +82,7 @@ Go runs the hot path, TypeScript runs the agent side, and Svelte runs the dashbo
 | Risk model | LightGBM trained in Python; pure-Go tree evaluator in the gateway | Microsecond scoring, no cgo, still one binary |
 | Budgets, rate limits, idempotency | Redis (or Valkey) with Lua scripts | Atomic check-and-hold under concurrency, sub-millisecond |
 | Event bus | NATS JetStream | Light, Go-native, durable streams; replaces Kafka here |
-| Database | Postgres 16 (Neon in the cloud), migrations with `goose`, queries with `sqlc` | Real transactions and constraints for money; typed SQL without an ORM |
+| Database | Postgres 16 (Neon in the cloud); goose-format SQL migrations applied by the gateway; queries via `database/sql` + pgx | Real transactions and constraints for money; the key rules live in the database (see ADR 6) |
 | UPI simulator | Separate Go service | Mandates, VPAs, payments, refunds, signed webhooks, fault injection |
 | MCP server | TypeScript, official MCP TypeScript SDK | Most mature MCP SDK; any MCP agent can connect |
 | Demo agent | TypeScript, LangGraph.js, free OpenRouter models | Realistic shopping agent to attack and defend |
@@ -284,7 +284,7 @@ piegen/
     cmd/gateway/
     internal/{auth,intent,policy,budget,risk,ledger,approval,reversal,rail,events,stream}/
     db/migrations/    goose SQL files
-    db/queries/       sqlc queries
+    db/tests/         SQL tests for the schema, ledger and outbox
   railsim/            Go: UPI simulator + fake merchant pages
   learn/warmup/       Go: practice service from task 1 (not product code)
   policy/             Rego rules + opa tests
@@ -321,21 +321,21 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 
 ### Phase 0: Groundwork (4 tasks)
 
-- [ ] **1. Go warm-up** (MVP): a small HTTP service using goroutines, `context`, error wrapping and table-driven tests. Done when `go test -race ./...` passes.
-- [ ] **2. Design records** (MVP): this doc exported to `docs/`, plus short ADRs for Go, embedded OPA, NATS and Redis. Done when committed.
-- [ ] **3. Monorepo and CI** (MVP): folders, Makefile, Docker Compose with Postgres, Redis and NATS, GitHub Actions running lint, tests and the race detector. Done when CI is green.
-- [ ] **4. Domain types** (MVP): `Money` in paise, Agent, Mandate, Intent, Decision, ReversalPlan, LedgerEntry, and the payment state machine with allowed transitions. Done when every illegal transition has a failing-case test.
+- [x] **1. Go warm-up** (MVP): a small HTTP service using goroutines, `context`, error wrapping and table-driven tests. Done when `go test -race ./...` passes.
+- [x] **2. Design records** (MVP): this doc exported to `docs/`, plus short ADRs for Go, embedded OPA, NATS and Redis. Done when committed.
+- [x] **3. Monorepo and CI** (MVP): folders, Makefile, Docker Compose with Postgres, Redis and NATS, GitHub Actions running lint, tests and the race detector. Done when CI is green.
+- [x] **4. Domain types** (MVP): `Money` in paise, Agent, Mandate, Intent, Decision, ReversalPlan, LedgerEntry, and the payment state machine with allowed transitions. Done when every illegal transition has a failing-case test.
 
 ### Phase A: Database (3 tasks)
 
-- [ ] **5. Schema and queries** (MVP): goose migrations for all eight tables, sqlc queries. Done when migrations run up and down cleanly in Testcontainers.
-- [ ] **6. Append-only ledger** (MVP): trigger that blocks UPDATE and DELETE, hash-chain writer. Done when a tamper test detects an edited row.
-- [ ] **7. Outbox to NATS** (MVP): outbox writer in the same transaction, a drainer that publishes to JetStream with retries. Done when killing the drainer mid-run loses no events.
+- [x] **5. Schema and queries** (MVP): goose-format migrations for all eight tables, applied by a built-in migrator; queries via database/sql (ADR 6). Done when migrations run up and down cleanly against a real Postgres.
+- [x] **6. Append-only ledger** (MVP): trigger that blocks UPDATE and DELETE, hash-chain writer. Done when a tamper test detects an edited row.
+- [x] **7. Outbox to NATS** (MVP): outbox writer in the same transaction, a drainer that publishes to JetStream with retries. Done when killing the drainer mid-run loses no events.
 
 ### Phase B: UPI simulator (5 tasks)
 
-- [ ] **8. Payees and payments** (MVP): VPA and merchant registry, `POST /pay`, transaction store. Done when a payment can be created and fetched.
-- [ ] **9. Signed webhooks** (MVP): async status changes, HMAC-signed callbacks with timestamps. Done when a tampered webhook is rejected by a test receiver.
+- [x] **8. Payees and payments** (MVP): VPA and merchant registry, `POST /pay`, transaction store. Done when a payment can be created and fetched.
+- [x] **9. Signed webhooks** (MVP): async status changes, HMAC-signed callbacks with timestamps. Done when a tampered webhook is rejected by a test receiver.
 - [ ] **10. Refunds** (MVP): `POST /refund`, full and partial. Done when a refund webhook arrives for a settled payment.
 - [ ] **11. Reserve-Pay mandates**: block funds once, debit against the block. Done when debits beyond the block fail.
 - [ ] **12. Fault injection**: admin API for delay, timeout, duplicate webhook and late failure. Done when each fault can be switched on per payee.
@@ -436,7 +436,7 @@ The project covers 17 theory topics and 20 practical skills; 16 of the skills ar
 3. ★ Embedding OPA and writing Rego.
 4. ★ Redis data structures and Lua scripts.
 5. ★ NATS JetStream streams and consumers.
-6. ★ sqlc and goose for typed SQL and migrations.
+6. ★ SQL migrations, triggers and PL/pgSQL; database/sql with pgx.
 7. Postgres: constraints, triggers, transactions, isolation levels (deeper than before).
 8. ★ Ed25519 signing and HMAC verification in Go and TypeScript.
 9. ★ Building an MCP server with the TypeScript SDK.

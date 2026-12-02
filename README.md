@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
 
 It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
 
-> **Status:** Phase 0 (groundwork) is done: repo, CI, local stack, Go warm-up, and the core domain model with its state machine. The payment pipeline arrives in Phases A to C. See the [build plan](docs/design.md#build-plan).
+> **Status:** Phase 0 and Phase A are done (domain model, database schema, append-only ledger, transactional outbox), and the UPI simulator takes payments and sends signed webhooks. The decision pipeline arrives in Phase C. See the [build plan](docs/design.md#build-plan).
 
 ## Why
 
@@ -45,6 +45,9 @@ You need Go 1.24+, and Docker Desktop for the full stack.
 # tests, with the race detector
 go test -race ./gateway/... ./railsim/... ./learn/warmup/...
 
+# database tests against an empty Postgres (bash; Git Bash works on Windows)
+DATABASE_URL=postgres://piegen:piegen@localhost:5432/piegen bash gateway/db/run_sql_tests.sh
+
 # the whole stack: Postgres, Valkey, NATS, simulator, gateway
 docker compose -f deploy/docker-compose.yml up -d --build
 curl localhost:8080/healthz
@@ -74,8 +77,8 @@ docs/           design, ADRs, diagrams
 | Phase | What | Tasks | Status |
 | --- | --- | --- | --- |
 | 0 | Groundwork | 1-4 | done |
-| A | Database, ledger, outbox | 5-7 | next |
-| B | UPI simulator | 8-12 | |
+| A | Database, ledger, outbox | 5-7 | done |
+| B | UPI simulator | 8-12 | 8-9 done |
 | C | Gateway core | 13-22 | |
 | D | Risk scoring | 23-27 | |
 | E | Approvals and undo | 28-32 | |
