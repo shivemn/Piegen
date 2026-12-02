@@ -1,0 +1,5 @@
+# Keep LF endings in the repo, even when checked out on Windows,
+# so gofmt and shell scripts behave the same everywhere.
+* text=auto eol=lf
+*.png binary
+*.jpg binary

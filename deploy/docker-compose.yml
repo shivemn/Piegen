@@ -1,0 +1,65 @@
+# Local stack. From the repo root:  docker compose -f deploy/docker-compose.yml up -d
+name: piegen
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: piegen
+      POSTGRES_PASSWORD: piegen # local only; the hosted demo uses Neon
+      POSTGRES_DB: piegen
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U piegen -d piegen"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [valkeydata:/data]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports: ["4222:4222", "8222:8222"]
+    volumes: [natsdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  railsim:
+    build: ../railsim
+    environment:
+      PIEGEN_RAILSIM_ADDR: ":8090"
+    ports: ["8090:8090"]
+
+  gateway:
+    build: ../gateway
+    environment:
+      PIEGEN_GATEWAY_ADDR: ":8080"
+      PIEGEN_DATABASE_URL: postgres://piegen:piegen@postgres:5432/piegen?sslmode=disable
+      PIEGEN_REDIS_URL: redis://valkey:6379/0
+      PIEGEN_NATS_URL: nats://nats:4222
+      PIEGEN_RAIL_URL: http://railsim:8090
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+      nats: { condition: service_healthy }
+      railsim: { condition: service_started }
+
+volumes:
+  pgdata:
+  valkeydata:
+  natsdata:

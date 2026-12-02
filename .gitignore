@@ -1,0 +1,27 @@
+# Go
+/bin/
+*.exe
+*.test
+coverage.out
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+
+# Node / SvelteKit
+node_modules/
+dist/
+.svelte-kit/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,90 @@
+# Piegen
+
+**Every AI agent gets its slice of the pie, never the whole pie.**
+
+Piegen is a gateway that sits between AI agents and UPI payments. Before an agent pays, Piegen checks the payment against the limits the user signed, scores how unusual it looks, asks the user when it should, writes a tamper-evident receipt, and can reverse what the agent did.
+
+It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
+
+> **Status:** Phase 0 (groundwork) is done: repo, CI, local stack, Go warm-up, and the core domain model with its state machine. The payment pipeline arrives in Phases A to C. See the [build plan](docs/design.md#build-plan).
+
+## Why
+
+India is building rails for AI agents to pay over UPI without approving every transaction. Once an agent can pay, it can be prompt-injected by a malicious page, loop and repeat a payment, or have its key stolen. A per-transaction limit at the bank cannot see what the user actually asked for. Piegen can, because the user's signed mandate travels with every payment.
+
+## How it works
+
+![Every agent payment passes one Go gateway before it reaches the rail](docs/diagrams/architecture.png)
+
+1. The user signs a **mandate**: which agent, what for, a total cap, a per-payment cap, allowed payees or categories, and an expiry.
+2. The agent calls the MCP tool `pay`. The MCP server signs the request with the agent's key.
+3. The gateway **verifies** the signature, checks **policy** (OPA, in-process), places an atomic **budget hold** (one Valkey script), and **scores risk**.
+4. The verdict is **allow**, **ask the user** (web push), or **deny** with a machine-readable reason.
+5. Allowed payments go to the rail. Every outcome is appended to a **hash-chained ledger**, and every reversible payment has an **undo plan** recorded before money moves.
+
+The full design, threat model and all 53 build tasks are in [docs/design.md](docs/design.md). Key choices are explained in [docs/adr](docs/adr/).
+
+## Stack
+
+| Part | Choice |
+| --- | --- |
+| Gateway, UPI simulator | Go |
+| Policy | OPA (Rego), embedded |
+| Budgets, rate limits, idempotency | Valkey + Lua |
+| Events | NATS JetStream, via a Postgres outbox |
+| Database | Postgres |
+| Risk model | LightGBM (Python) evaluated in pure Go |
+| MCP server, demo agent | TypeScript, LangGraph.js |
+| Dashboard | SvelteKit, installable PWA with web push |
+
+## Run it locally
+
+You need Go 1.24+, and Docker Desktop for the full stack.
+
+```sh
+# tests, with the race detector
+go test -race ./gateway/... ./railsim/... ./learn/warmup/...
+
+# the whole stack: Postgres, Valkey, NATS, simulator, gateway
+docker compose -f deploy/docker-compose.yml up -d --build
+curl localhost:8080/healthz
+```
+
+The `Makefile` wraps these (`make test`, `make up`, `make help`). On Windows, run `make` from Git Bash or WSL, or copy the commands above into PowerShell.
+
+## Repository
+
+```
+gateway/        Go: API, decision pipeline, domain model
+railsim/        Go: UPI simulator
+learn/warmup/   Go: practice service (not product code)
+policy/         Rego rules
+ml/             risk model training
+mcp-server/     TypeScript MCP server
+agent/          demo shopping agent
+dashboard/      SvelteKit dashboard
+redteam/        attack scenarios
+loadtest/       k6 scripts
+deploy/         docker compose, deployment config
+docs/           design, ADRs, diagrams
+```
+
+## Roadmap
+
+| Phase | What | Tasks | Status |
+| --- | --- | --- | --- |
+| 0 | Groundwork | 1-4 | done |
+| A | Database, ledger, outbox | 5-7 | next |
+| B | UPI simulator | 8-12 | |
+| C | Gateway core | 13-22 | |
+| D | Risk scoring | 23-27 | |
+| E | Approvals and undo | 28-32 | |
+| F | MCP server, demo agent, red team | 33-38 | |
+| G | Dashboard | 39-43 | |
+| H | Proving it: tracing, load, security | 44-47 | |
+| I | Ship: hosted demo, README, video | 48-51 | |
+| J | Razorpay test-mode rail | 52-53 | |
+
+## Licence
+
+[MIT](LICENSE)
