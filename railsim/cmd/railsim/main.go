@@ -1,5 +1,11 @@
-// Command railsim runs the UPI simulator. Payments, refunds, webhooks and
-// fault injection arrive in Phase B; for now it only answers health checks.
+// Command railsim runs the UPI simulator.
+//
+// Environment:
+//
+//	PIEGEN_RAILSIM_ADDR          listen address (default :8090)
+//	PIEGEN_RAILSIM_SETTLE_DELAY  how long payments stay PENDING (default 300ms)
+//	PIEGEN_WEBHOOK_URL           where settled payments are posted (optional)
+//	PIEGEN_WEBHOOK_SECRET        HMAC secret for webhook signatures (required with the URL)
 package main
 
 import (
@@ -11,29 +17,43 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/shivemn/piegen/railsim/internal/sim"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(log)
 
-	addr := os.Getenv("PIEGEN_RAILSIM_ADDR")
-	if addr == "" {
-		addr = ":8090"
+	addr := env("PIEGEN_RAILSIM_ADDR", ":8090")
+	delay, err := time.ParseDuration(env("PIEGEN_RAILSIM_SETTLE_DELAY", "300ms"))
+	if err != nil {
+		log.Error("bad PIEGEN_RAILSIM_SETTLE_DELAY", "err", err)
+		os.Exit(2)
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok","service":"railsim"}`))
-	})
+	var sender *sim.WebhookSender
+	var notifier sim.Notifier
+	if url := os.Getenv("PIEGEN_WEBHOOK_URL"); url != "" {
+		secret := os.Getenv("PIEGEN_WEBHOOK_SECRET")
+		if len(secret) < 16 {
+			log.Error("PIEGEN_WEBHOOK_SECRET must be at least 16 characters when a webhook URL is set")
+			os.Exit(2)
+		}
+		sender = &sim.WebhookSender{URL: url, Secret: []byte(secret), Client: &http.Client{Timeout: 5 * time.Second}, Log: log}
+		notifier = sender
+	}
 
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	s := sim.New(sim.Options{SettleDelay: delay, Notifier: notifier})
+	s.Seed()
+
+	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	go func() {
-		log.Info("listening", "addr", addr)
+		log.Info("listening", "addr", addr, "settle_delay", delay.String(), "webhooks", notifier != nil)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("railsim stopped", "err", err)
 			stop()
@@ -44,4 +64,15 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	s.Close()
+	if sender != nil {
+		sender.Close()
+	}
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
