@@ -1,0 +1,76 @@
+// Package rail is how the gateway moves money. A Rail submits payments and
+// reports their status; the UPI simulator is the first one, and Razorpay's
+// test mode is the second (task 31).
+package rail
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/shivemn/piegen/gateway/internal/domain"
+)
+
+// Status is where a payment stands on the rail.
+type Status string
+
+const (
+	Pending Status = "pending"
+	Settled Status = "settled"
+	Failed  Status = "failed"
+)
+
+// Payment is one payment to submit. ClientRef is the gateway's intent id:
+// the rail must return the same transaction for the same ClientRef, so a
+// retried submit never pays twice.
+type Payment struct {
+	ClientRef string
+	PayerVPA  string
+	PayeeVPA  string
+	Amount    domain.Money
+	Note      string
+}
+
+// Txn is the rail's view of a payment.
+type Txn struct {
+	ID            string
+	ClientRef     string
+	PayeeVPA      string
+	Amount        domain.Money
+	Status        Status
+	FailureCode   string
+	BankReference string // like a UPI RRN, set on success
+	UpdatedAt     time.Time
+}
+
+// Rail submits payments and reads their status.
+type Rail interface {
+	Name() string
+	Submit(ctx context.Context, p Payment) (Txn, error)
+	Status(ctx context.Context, txnID string) (Txn, error)
+}
+
+// RejectedError means the rail refused the payment for good (unknown payee,
+// no funds, over a limit). Retrying won't help.
+type RejectedError struct{ Code, Message string }
+
+func (e *RejectedError) Error() string {
+	return "rail rejected the payment: " + e.Code + ": " + e.Message
+}
+
+// AsRejected unwraps a RejectedError.
+func AsRejected(err error) (*RejectedError, bool) {
+	var e *RejectedError
+	ok := errors.As(err, &e)
+	return e, ok
+}
+
+var (
+	// ErrNotFound means the rail has no such transaction.
+	ErrNotFound = errors.New("rail: transaction not found")
+	// ErrRetryLater means an event arrived before the gateway can apply it.
+	ErrRetryLater = errors.New("rail: not ready, retry later")
+	// ErrBadEvent means an event can't be applied: an unknown payment, or
+	// one whose amount or payee doesn't match what the gateway sent.
+	ErrBadEvent = errors.New("rail: event does not match a payment")
+)

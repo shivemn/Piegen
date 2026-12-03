@@ -348,7 +348,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **16. Budget and rate scripts** (MVP): one Redis Lua script for idempotency, rate limit and hold; scripts for settle and release. Done when unit tests cover cap edges.
 - [x] **17. Embedded policy** (MVP): OPA as a Go library, starter Rego rules, `opa test` in CI, policy version stored on each decision. Done when each rule has an allow and a deny test.
 - [x] **18. Decision pipeline** (MVP): auth, idempotency, policy, budget, risk, verdict, with reason codes and timing spans. Done when the pipeline returns correct verdicts for a 30-case table test.
-- [ ] **19. Rail client** (MVP): a Rail interface with the simulator as its first implementation; submit, webhook handler, settle and fail transitions. Done when a payment goes from received to settled end to end.
+- [x] **19. Rail client** (MVP): a Rail interface with the simulator as its first implementation; submit, webhook handler, settle and fail transitions. Done when a payment goes from received to settled end to end.
 - [ ] **20. Reconciler**: resolves pending-check payments, repairs Redis drift from Postgres, expires holds. Done when a deleted Redis key is rebuilt correctly.
 - [ ] **21. Receipts and verify** (MVP): gateway-signed JSON receipts, `GET /v1/ledger/verify`. Done when an offline script verifies a receipt with the public key.
 - [ ] **22. Latency baseline**: Go benchmarks for policy, budget and the full pipeline. Done when numbers are recorded in the README.

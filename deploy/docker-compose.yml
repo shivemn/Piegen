@@ -44,7 +44,7 @@ services:
       PIEGEN_RAILSIM_ADDR: ":8090"
       PIEGEN_RAILSIM_SETTLE_DELAY: 300ms
       PIEGEN_WEBHOOK_URL: http://gateway:8080/v1/rail/webhooks
-      PIEGEN_WEBHOOK_SECRET: local-dev-webhook-secret # local only
+      PIEGEN_WEBHOOK_SECRET: local-dev-webhook-secret # local only; at least 16 characters
       PIEGEN_RAILSIM_ADMIN_TOKEN: local-dev-admin-token # enables fault injection locally
     ports: ["8090:8090"]
 
@@ -57,6 +57,7 @@ services:
       PIEGEN_NATS_URL: nats://nats:4222
       PIEGEN_RAIL_URL: http://railsim:8090
       PIEGEN_WEBHOOK_SECRET: local-dev-webhook-secret # must match railsim
+      PIEGEN_PAYER_VPA: user@piegen # the simulator's demo payer
     ports: ["8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }

@@ -5,6 +5,9 @@
 //	PIEGEN_GATEWAY_ADDR   listen address (default :8080)
 //	PIEGEN_DATABASE_URL   Postgres URL; without it the gateway serves only /healthz
 //	PIEGEN_REDIS_URL      Redis or Valkey URL (budgets, rate limits, nonces); required with a database
+//	PIEGEN_RAIL_URL       the UPI simulator's URL; without it, authorised payments are not sent
+//	PIEGEN_WEBHOOK_SECRET HMAC secret the simulator signs webhooks with (required with PIEGEN_RAIL_URL)
+//	PIEGEN_PAYER_VPA      the account payments leave from (default user@piegen, the simulator's demo payer)
 //	PIEGEN_MIGRATE        "false" to skip applying migrations at start (default true)
 package main
 
@@ -29,8 +32,10 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/migrate"
+	"github.com/shivemn/piegen/gateway/internal/payments"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
+	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/server"
 	"github.com/shivemn/piegen/gateway/internal/store"
@@ -87,23 +92,45 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		log.Info("policy loaded", "version", engine.Version())
 
+		budgets := budget.New(rdb, budget.Config{})
 		decider := &pipeline.Pipeline{
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-			Budget: budget.New(rdb, budget.Config{}), Risk: risk.None{}, Recorder: store.Decisions{DB: conn},
-			Log: log,
+			Budget: budgets, Risk: risk.None{}, Recorder: store.Decisions{DB: conn}, Log: log,
 		}
-		apiHandler = api.Handler(api.Deps{
+		deps := api.Deps{
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
 			Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
 			Intents:  &intents.Service{Store: store.Intents{DB: conn}},
 			Decider:  decider,
 			Log:      log,
-		})
+		}
+		if railURL := os.Getenv("PIEGEN_RAIL_URL"); railURL != "" {
+			secret := os.Getenv("PIEGEN_WEBHOOK_SECRET")
+			if len(secret) < 16 {
+				return fmt.Errorf("PIEGEN_WEBHOOK_SECRET must be at least 16 characters when PIEGEN_RAIL_URL is set")
+			}
+			svc := &payments.Service{
+				Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn}, Budget: budgets,
+				PayerVPA: envOr("PIEGEN_PAYER_VPA", "user@piegen"), Log: log,
+			}
+			deps.Payments = svc
+			deps.RailWebhook = &railsim.Webhook{Secret: []byte(secret), Apply: svc.Apply, Log: log}
+		} else {
+			log.Warn("PIEGEN_RAIL_URL is not set: authorised payments are not sent to a rail")
+		}
+		apiHandler = api.Handler(deps)
 	} else {
 		log.Warn("PIEGEN_DATABASE_URL is not set: serving /healthz only")
 	}
 
 	return server.Run(ctx, addr, server.Routes(apiHandler), 10*time.Second, log)
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
 
 // openRedis connects and waits up to 30 s for Redis, like openDB.

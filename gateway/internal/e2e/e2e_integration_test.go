@@ -1,0 +1,360 @@
+//go:build integration
+
+// Package e2e runs a payment through the whole gateway: signed HTTP request,
+// decision pipeline, Postgres, Redis budget, rail submit and the rail's
+// signed webhook, to "settled".
+//
+//	PIEGEN_TEST_DATABASE_URL=postgres://piegen:piegen@localhost:5432/piegen_test?sslmode=disable \
+//	  go test -tags integration ./gateway/internal/e2e
+//
+// By default the rail is an in-test fake that behaves like the simulator. To
+// use a running simulator instead, start it with
+// PIEGEN_WEBHOOK_URL=http://127.0.0.1:18080/v1/rail/webhooks and
+// PIEGEN_WEBHOOK_SECRET=e2e-webhook-secret-0123, then set
+// PIEGEN_TEST_RAILSIM_URL (e.g. http://127.0.0.1:8090).
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/shivemn/piegen/gateway/db"
+	"github.com/shivemn/piegen/gateway/internal/api"
+	"github.com/shivemn/piegen/gateway/internal/auth"
+	"github.com/shivemn/piegen/gateway/internal/budget"
+	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/intents"
+	"github.com/shivemn/piegen/gateway/internal/mandates"
+	"github.com/shivemn/piegen/gateway/internal/migrate"
+	"github.com/shivemn/piegen/gateway/internal/payments"
+	"github.com/shivemn/piegen/gateway/internal/pipeline"
+	"github.com/shivemn/piegen/gateway/internal/policy"
+	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
+	"github.com/shivemn/piegen/gateway/internal/risk"
+	"github.com/shivemn/piegen/gateway/internal/store"
+)
+
+const webhookSecret = "e2e-webhook-secret-0123"
+
+type env struct {
+	t       *testing.T
+	db      *sql.DB
+	budgets *budget.Budgets
+	gateway *httptest.Server
+	agentID string
+	key     ed25519.PrivateKey
+	nonce   atomic.Int64
+	live    bool // a real simulator, not the fake
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	ctx := context.Background()
+	url := os.Getenv("PIEGEN_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("PIEGEN_TEST_DATABASE_URL not set")
+	}
+	conn, err := sql.Open("pgx", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	ms, err := migrate.ParseMigrations(db.Migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = migrate.Rollback(context.Background(), conn, ms, len(ms)) })
+
+	pub, key, _ := ed25519.GenerateKey(nil)
+	exec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
+	exec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_shopper', 'usr_1', 'shopper', $1)`, []byte(pub))
+	// ₹2,000 a week, ₹800 a payment, approval above ₹500.
+	exec(t, conn, `INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
+		approval_threshold_paise, allowed_payees, valid_from, valid_until, signature)
+		VALUES ('man_weekly01', 1, 'usr_1', 'agt_shopper', 'groceries', 200000, 80000, 50000,
+		'{dairy@ybl,pharmacy@okhdfc,nobody@ybl}', now() - interval '1 hour', now() + interval '7 days', decode(repeat('33', 64), 'hex'))`)
+
+	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	t.Cleanup(func() { rdb.Close() })
+	budgets := budget.New(rdb, budget.Config{})
+	engine, err := policy.New(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e := &env{t: t, db: conn, budgets: budgets, agentID: "agt_shopper", key: key}
+	webhook := &railsim.Webhook{Secret: []byte(webhookSecret)}
+	gw := httptest.NewUnstartedServer(nil)
+
+	railURL := os.Getenv("PIEGEN_TEST_RAILSIM_URL")
+	if railURL != "" {
+		e.live = true
+		gw.Listener.Close()
+		l, err := net.Listen("tcp", "127.0.0.1:18080")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gw.Listener = l
+	} else {
+		railURL = fakeRail(t, func() string { return gw.URL })
+	}
+
+	svc := &payments.Service{Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn},
+		Budget: budgets, PayerVPA: "user@piegen"}
+	webhook.Apply = svc.Apply
+	gw.Config.Handler = api.Handler(api.Deps{
+		Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
+		Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
+		Intents:  &intents.Service{Store: store.Intents{DB: conn}},
+		Decider: &pipeline.Pipeline{Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
+			Budget: budgets, Risk: risk.None{}, Recorder: store.Decisions{DB: conn}},
+		Payments:    svc,
+		RailWebhook: webhook,
+	})
+	gw.Start()
+	t.Cleanup(gw.Close)
+	e.gateway = gw
+	return e
+}
+
+func exec(t *testing.T, conn *sql.DB, q string, args ...any) {
+	t.Helper()
+	if _, err := conn.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pay sends a signed POST /v1/intents.
+func (e *env) pay(payee string, paise int64, key string) (int, api.IntentJSON) {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]any{"mandate_id": "man_weekly01", "payee_vpa": payee,
+		"amount_paise": paise, "idempotency_key": key, "purpose": "weekly shop"})
+	return e.call(http.MethodPost, "/v1/intents", body)
+}
+
+func (e *env) get(id string) api.IntentJSON {
+	e.t.Helper()
+	_, out := e.call(http.MethodGet, "/v1/intents/"+id, nil)
+	return out
+}
+
+func (e *env) call(method, path string, body []byte) (int, api.IntentJSON) {
+	e.t.Helper()
+	r, _ := http.NewRequest(method, e.gateway.URL+path, bytes.NewReader(body))
+	if err := auth.SignRequest(r, e.agentID, e.key, time.Now(), "e2e-nonce-"+strconv.FormatInt(1e6+e.nonce.Add(1), 10)); err != nil {
+		e.t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out api.IntentJSON
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+// waitFor polls until the payment reaches state.
+func (e *env) waitFor(id, state string) api.IntentJSON {
+	e.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := e.get(id)
+		if got.State == state {
+			return got
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("%s is %s, want %s", id, got.State, state)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (e *env) ledger(id string) []string {
+	e.t.Helper()
+	rows, err := e.db.Query(`SELECT event FROM ledger WHERE intent_id = $1 ORDER BY seq`, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	var evs []string
+	for rows.Next() {
+		var ev string
+		rows.Scan(&ev)
+		evs = append(evs, ev)
+	}
+	return evs
+}
+
+func (e *env) budget(spent, held int64) {
+	e.t.Helper()
+	s, h, err := e.budgets.State(context.Background(), "man_weekly01")
+	if err != nil || s != domain.Money(spent) || h != domain.Money(held) {
+		e.t.Fatalf("budget spent %d held %d, want %d and %d (%v)", s, h, spent, held, err)
+	}
+}
+
+func TestPaymentSettlesEndToEnd(t *testing.T) {
+	e := setup(t)
+
+	code, out := e.pay("dairy@ybl", 12000, "order-1")
+	if code != http.StatusCreated || out.Decision == nil || out.Decision.Verdict != "allow" {
+		t.Fatalf("pay: %d %+v", code, out)
+	}
+	if out.State != "submitted" && out.State != "settled" {
+		t.Fatalf("state after pay: %s", out.State)
+	}
+	got := e.waitFor(out.ID, "settled")
+	if got.RailTxnID == "" {
+		t.Fatal("no rail transaction id")
+	}
+	if evs := e.ledger(out.ID); len(evs) != 1 || evs[0] != "settled" {
+		t.Fatalf("ledger %v", evs)
+	}
+	e.budget(12000, 0)
+
+	// A retry returns the same payment; nothing is paid twice.
+	code, again := e.pay("dairy@ybl", 12000, "order-1")
+	if code != http.StatusOK || again.ID != out.ID || again.State != "settled" {
+		t.Fatalf("retry: %d %+v", code, again)
+	}
+	e.budget(12000, 0)
+}
+
+func TestRailRejectionEndToEnd(t *testing.T) {
+	e := setup(t)
+	code, out := e.pay("nobody@ybl", 5000, "order-2") // allowed by the mandate, unknown to the bank
+	if code != http.StatusCreated || out.State != "failed" {
+		t.Fatalf("pay: %d %+v", code, out)
+	}
+	if evs := e.ledger(out.ID); len(evs) != 1 || evs[0] != "failed" {
+		t.Fatalf("ledger %v", evs)
+	}
+	e.budget(0, 0)
+}
+
+func TestAsyncFailureEndToEnd(t *testing.T) {
+	e := setup(t)
+	if e.live {
+		t.Skip("the live simulator needs fault injection for this; covered by the fake")
+	}
+	_, out := e.pay("pharmacy@okhdfc", 9000, "order-3")
+	e.waitFor(out.ID, "failed")
+	e.budget(0, 0)
+}
+
+func TestApprovalAndDenyNeverReachTheRail(t *testing.T) {
+	e := setup(t)
+	_, big := e.pay("dairy@ybl", 60000, "order-4")
+	_, scam := e.pay("refund@scam", 100, "order-5")
+	if big.State != "pending_approval" || big.RailTxnID != "" {
+		t.Fatalf("big: %+v", big)
+	}
+	if scam.State != "denied" || scam.Decision.Reasons[0] != "payee_not_in_mandate" {
+		t.Fatalf("scam: %+v", scam)
+	}
+	e.budget(0, 60000)
+	var ok bool
+	if err := e.db.QueryRow(`SELECT ledger_first_broken_seq() IS NULL`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("ledger chain intact: %v %v", ok, err)
+	}
+}
+
+// fakeRail behaves like the simulator: dedupes on client_ref, rejects
+// unknown payees, settles after a short delay and posts a signed webhook.
+// pharmacy@okhdfc always fails, like an injected fault.
+func fakeRail(t *testing.T, gatewayURL func() string) string {
+	t.Helper()
+	var mu sync.Mutex
+	txns := map[string]map[string]any{}
+	byRef := map[string]string{}
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /pay", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		ref, payee := req["client_ref"].(string), req["payee_vpa"].(string)
+		if payee == "nobody@ybl" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"code":"UNKNOWN_PAYEE","message":"not a registered payee"}`))
+			return
+		}
+		mu.Lock()
+		if id, ok := byRef[ref]; ok {
+			b, _ := json.Marshal(txns[id])
+			mu.Unlock()
+			_, _ = w.Write(b)
+			return
+		}
+		id := fmt.Sprintf("txn_%d", len(txns)+1)
+		txn := map[string]any{"id": id, "client_ref": ref, "payee_vpa": payee, "amount_paise": req["amount_paise"], "status": "PENDING"}
+		txns[id], byRef[ref] = txn, id
+		b, _ := json.Marshal(txn)
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write(b)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			time.Sleep(30 * time.Millisecond)
+			mu.Lock()
+			status, typ := "SUCCESS", "payment.succeeded"
+			if payee == "pharmacy@okhdfc" {
+				status, typ = "FAILURE", "payment.failed"
+				txns[id]["failure_code"] = "BANK_DECLINED"
+			}
+			txns[id]["status"] = status
+			data, _ := json.Marshal(txns[id])
+			mu.Unlock()
+			ev, _ := json.Marshal(map[string]any{"id": "evt_" + id, "type": typ, "created_at": time.Now(), "data": json.RawMessage(data)})
+			ts := strconv.FormatInt(time.Now().Unix(), 10)
+			m := hmac.New(sha256.New, []byte(webhookSecret))
+			m.Write([]byte(ts + "."))
+			m.Write(ev)
+			req, _ := http.NewRequest(http.MethodPost, gatewayURL()+"/v1/rail/webhooks", bytes.NewReader(ev))
+			req.Header.Set(railsim.SignatureHeader, "t="+ts+",v1="+hex.EncodeToString(m.Sum(nil)))
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}()
+	})
+	mux.HandleFunc("GET /txn/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		txn, ok := txns[r.PathValue("id")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(txn)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL
+}

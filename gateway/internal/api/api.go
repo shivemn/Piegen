@@ -24,8 +24,17 @@ type Deps struct {
 	Verifier *auth.Verifier
 	Mandates *mandates.Service
 	Intents  *intents.Service
-	Decider  Decider // optional: without it, payments stay "received"
-	Log      *slog.Logger
+	Decider  Decider   // optional: without it, payments stay "received"
+	Payments Submitter // optional: without it, authorised payments wait for the reconciler
+	// RailWebhook receives the rail's signed payment events. It is checked
+	// by its own HMAC signature, not by request signing.
+	RailWebhook http.Handler
+	Log         *slog.Logger
+}
+
+// Submitter sends authorised payments to the rail.
+type Submitter interface {
+	Submit(ctx context.Context, rec intents.Record) (intents.Record, error)
 }
 
 // Decider is the decision pipeline.
@@ -43,6 +52,7 @@ type Decider interface {
 //	POST /v1/mandates/{id}/revoke     user  end the active version
 //	POST /v1/intents                  agent start a payment and get the decision (201, or 200 for a retry)
 //	GET  /v1/intents/{id}             agent a payment's state and decision
+//	POST /v1/rail/webhooks            rail  payment results (HMAC-signed by the rail)
 func Handler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	user := func(h http.HandlerFunc) http.Handler { return d.Verifier.Require(auth.KindUser, h) }
@@ -83,8 +93,20 @@ func Handler(d Deps) http.Handler {
 			if res.Fresh {
 				w.Header().Set("Server-Timing", serverTiming(res.Spans))
 			}
-			out = intentToJSON(res.Record)
+			rec = res.Record
+			out = intentToJSON(rec)
 			out.Decision = decisionToJSON(res.Decision)
+		}
+		if d.Payments != nil && rec.State == domain.StateAuthorised {
+			// Send it now; if the rail is slow or down the payment waits in
+			// "submitted" and the reconciler finishes the job.
+			sent, err := d.Payments.Submit(r.Context(), rec)
+			if err != nil {
+				d.log().Warn("submit to rail failed; the reconciler will retry", "intent", rec.ID, "err", err)
+			}
+			dec := out.Decision
+			out = intentToJSON(sent)
+			out.Decision = dec
 		}
 		writeJSON(w, status, out)
 	}))
@@ -109,6 +131,10 @@ func Handler(d Deps) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
+
+	if d.RailWebhook != nil {
+		mux.Handle("POST /v1/rail/webhooks", d.RailWebhook)
+	}
 
 	mux.Handle("POST /v1/mandates/preview", user(func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.FromContext(r.Context())
@@ -237,6 +263,7 @@ type IntentJSON struct {
 	AmountPaise    int64         `json:"amount_paise"`
 	Purpose        string        `json:"purpose"`
 	IdempotencyKey string        `json:"idempotency_key"`
+	RailTxnID      string        `json:"rail_txn_id,omitempty"`
 	CreatedAt      time.Time     `json:"created_at"`
 	UpdatedAt      time.Time     `json:"updated_at"`
 	Decision       *DecisionJSON `json:"decision,omitempty"`
@@ -285,7 +312,7 @@ func intentToJSON(r intents.Record) IntentJSON {
 	return IntentJSON{
 		ID: r.ID, State: string(r.State), MandateID: r.MandateID, MandateVersion: r.MandateVersion,
 		PayeeVPA: r.PayeeVPA, Category: r.Category, AmountPaise: int64(r.Amount), Purpose: r.Purpose,
-		IdempotencyKey: r.IdempotencyKey, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+		IdempotencyKey: r.IdempotencyKey, RailTxnID: r.RailTxnID, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
 }
 

@@ -44,3 +44,12 @@ func TestSignAndVerify(t *testing.T) {
 		})
 	}
 }
+
+// The gateway pins the same vector (gateway/internal/rail/railsim), so the
+// two sides of the signature scheme can't drift apart.
+func TestSharedVector(t *testing.T) {
+	got := Sign([]byte("whsec_test_0123456789"), time.Unix(1796300000, 0), []byte(`{"id":"evt_1","type":"payment.succeeded"}`))
+	if want := "t=1796300000,v1=089da0479c43d7ffdaca9ae763b0d36ef92d8b97071aea9d9bda0ef2ed93fa5a"; got != want {
+		t.Fatalf("got %s", got)
+	}
+}
