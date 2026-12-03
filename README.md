@@ -100,7 +100,7 @@ docs/           design, ADRs, diagrams
 | A | Database, ledger, outbox | 5-7 | done |
 | B | UPI simulator | 8-12 | done |
 | C | Gateway core | 13-22 | 13-21 done |
-| D | Risk scoring | 23-27 | 23 done |
+| D | Risk scoring | 23-27 | 23-24 done |
 | E | Approvals and undo | 28-32 | |
 | F | MCP server, demo agent, red team | 33-38 | |
 | G | Dashboard | 39-43 | |

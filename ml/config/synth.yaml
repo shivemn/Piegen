@@ -1,0 +1,38 @@
+# Synthetic agent payments for training the risk model (task 24).
+# Change a value, regenerate, and the manifest records the new hash:
+#   python -m piegen_ml.synth --config config/synth.yaml --out data/payments.csv.gz
+seed: 20261203
+days: 60
+agents: 400
+start: "2026-09-01T00:00:00+05:30"
+
+normal:
+  # Each agent gets its own usual amount (rupees), drawn log-normally.
+  usual_amount_median: 400
+  usual_amount_sigma: 0.6
+  usual_amount_range: [80, 3000]
+  spread_range: [0.2, 0.6]          # an agent's own amount variation (log scale)
+  payments_per_week: [2, 8]
+  favourite_payees: [3, 7]
+  new_payee_rate: 0.08              # legitimate first payments to a new shop
+  big_purchase_rate: 0.03           # legitimately large: 3-6x usual
+  night_rate: 0.03                  # legitimately at 00:00-06:00 IST
+  retry_rate: 0.02                  # a failed checkout retried 1-2 times within a minute
+  threshold_x_usual: [2, 4]         # approval threshold as a multiple of the usual amount
+  cap_x_threshold: [1.5, 2.5]       # per-payment cap as a multiple of the threshold
+
+attacks:
+  # Share of agents hit by each attack, once, after some normal history.
+  injected:
+    share: 0.15
+    payments: [1, 3]
+    just_under_threshold_rate: 0.6  # amounts placed just under the approval threshold
+  looping:
+    share: 0.10
+    attempts: [6, 25]               # at most 5 a minute, the gateway's rate limit
+    legit_first: 2                  # the first attempts look like ordinary retries
+  stolen_key:
+    share: 0.10
+    payments: [3, 10]
+    window_minutes: 30
+    night_rate: 0.6

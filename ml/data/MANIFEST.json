@@ -1,0 +1,29 @@
+{
+  "dataset": "payments.csv.gz",
+  "rows": 18810,
+  "positives": 788,
+  "agents": 400,
+  "by_scenario": {
+    "injected": 121,
+    "looping": 470,
+    "normal": 17414,
+    "retry": 546,
+    "stolen_key": 259
+  },
+  "csv_sha256": "e0ae7161068c911ff03cc317b19111b1a7e9237c6d9d54ef619d8191f5c82ef7",
+  "config": "config/synth.yaml",
+  "config_sha256": "e477a85603908e92077058bc5234df7ec34f9e2b9ed489cd5fc70cd49de9bda9",
+  "generator_version": 1,
+  "feature_version": 1,
+  "features": [
+    "log_amount",
+    "amount_z",
+    "amount_to_mean",
+    "history_log",
+    "new_payee",
+    "attempts_10m",
+    "hour_of_day",
+    "to_threshold",
+    "to_cap"
+  ]
+}
