@@ -18,6 +18,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/shivemn/piegen/gateway/db"
+	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/domain"
 )
 
@@ -131,5 +132,32 @@ func mustExec(t *testing.T, conn *sql.DB, q string) {
 	t.Helper()
 	if _, err := conn.Exec(q); err != nil {
 		t.Fatalf("%v\n%s", err, q)
+	}
+}
+
+func TestKeysLookup(t *testing.T) {
+	ctx := context.Background()
+	conn, ms := openTestDB(t), migrations(t)
+	if _, err := Migrate(ctx, conn, ms); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
+
+	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
+	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
+	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key, status) VALUES ('agt_2', 'usr_1', 'old', decode(repeat('33', 32), 'hex'), 'revoked')`)
+
+	k := Keys{DB: conn}
+	if p, err := k.LookupKey(ctx, "agt_1"); err != nil || p.UserID != "usr_1" || p.Revoked || p.PublicKey[0] != 0x22 {
+		t.Fatalf("agent: %+v %v", p, err)
+	}
+	if p, err := k.LookupKey(ctx, "agt_2"); err != nil || !p.Revoked {
+		t.Fatalf("revoked agent: %+v %v", p, err)
+	}
+	if p, err := k.LookupKey(ctx, "usr_1"); err != nil || p.Kind != auth.KindUser || p.PublicKey[0] != 0x11 {
+		t.Fatalf("user: %+v %v", p, err)
+	}
+	if _, err := k.LookupKey(ctx, "agt_ghost"); err != auth.ErrUnknownKey {
+		t.Fatalf("unknown: %v", err)
 	}
 }
