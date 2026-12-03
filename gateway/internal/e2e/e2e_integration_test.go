@@ -57,14 +57,18 @@ import (
 const webhookSecret = "e2e-webhook-secret-0123"
 
 type env struct {
-	t       *testing.T
-	db      *sql.DB
-	budgets *budget.Budgets
-	gateway *httptest.Server
-	agentID string
-	key     ed25519.PrivateKey
-	nonce   atomic.Int64
-	live    bool // a real simulator, not the fake
+	t        *testing.T
+	db       *sql.DB
+	redis    *miniredis.Miniredis
+	budgets  *budget.Budgets
+	decider  *pipeline.Pipeline
+	payments *payments.Service
+	rail     *railSwitches // nil with a live simulator
+	gateway  *httptest.Server
+	agentID  string
+	key      ed25519.PrivateKey
+	nonce    atomic.Int64
+	live     bool // a real simulator, not the fake
 }
 
 func setup(t *testing.T) *env {
@@ -97,7 +101,8 @@ func setup(t *testing.T) *env {
 		VALUES ('man_weekly01', 1, 'usr_1', 'agt_shopper', 'groceries', 200000, 80000, 50000,
 		'{dairy@ybl,pharmacy@okhdfc,nobody@ybl}', now() - interval '1 hour', now() + interval '7 days', decode(repeat('33', 64), 'hex'))`)
 
-	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rdb.Close() })
 	budgets := budget.New(rdb, budget.Config{})
 	engine, err := policy.New(ctx)
@@ -105,7 +110,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 
-	e := &env{t: t, db: conn, budgets: budgets, agentID: "agt_shopper", key: key}
+	e := &env{t: t, db: conn, redis: mr, budgets: budgets, agentID: "agt_shopper", key: key}
 	webhook := &railsim.Webhook{Secret: []byte(webhookSecret)}
 	gw := httptest.NewUnstartedServer(nil)
 
@@ -119,18 +124,21 @@ func setup(t *testing.T) *env {
 		}
 		gw.Listener = l
 	} else {
-		railURL = fakeRail(t, func() string { return gw.URL })
+		e.rail = &railSwitches{}
+		railURL = fakeRail(t, func() string { return gw.URL }, e.rail)
 	}
 
 	svc := &payments.Service{Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn},
 		Budget: budgets, PayerVPA: "user@piegen"}
 	webhook.Apply = svc.Apply
+	e.payments = svc
+	e.decider = &pipeline.Pipeline{Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
+		Budget: budgets, Risk: risk.None{}, Recorder: store.Decisions{DB: conn}}
 	gw.Config.Handler = api.Handler(api.Deps{
-		Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
-		Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
-		Intents:  &intents.Service{Store: store.Intents{DB: conn}},
-		Decider: &pipeline.Pipeline{Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-			Budget: budgets, Risk: risk.None{}, Recorder: store.Decisions{DB: conn}},
+		Verifier:    &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
+		Mandates:    &mandates.Service{Store: store.Mandates{DB: conn}},
+		Intents:     &intents.Service{Store: store.Intents{DB: conn}},
+		Decider:     e.decider,
 		Payments:    svc,
 		RailWebhook: webhook,
 	})
@@ -283,10 +291,16 @@ func TestApprovalAndDenyNeverReachTheRail(t *testing.T) {
 	}
 }
 
+// railSwitches inject faults into the fake rail.
+type railSwitches struct {
+	down         atomic.Bool // /pay and /txn answer 503
+	dropWebhooks atomic.Bool // settle, but never tell the gateway
+}
+
 // fakeRail behaves like the simulator: dedupes on client_ref, rejects
 // unknown payees, settles after a short delay and posts a signed webhook.
 // pharmacy@okhdfc always fails, like an injected fault.
-func fakeRail(t *testing.T, gatewayURL func() string) string {
+func fakeRail(t *testing.T, gatewayURL func() string, sw *railSwitches) string {
 	t.Helper()
 	var mu sync.Mutex
 	txns := map[string]map[string]any{}
@@ -296,6 +310,10 @@ func fakeRail(t *testing.T, gatewayURL func() string) string {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /pay", func(w http.ResponseWriter, r *http.Request) {
+		if sw.down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		ref, payee := req["client_ref"].(string), req["payee_vpa"].(string)
@@ -332,6 +350,9 @@ func fakeRail(t *testing.T, gatewayURL func() string) string {
 			txns[id]["status"] = status
 			data, _ := json.Marshal(txns[id])
 			mu.Unlock()
+			if sw.dropWebhooks.Load() {
+				return
+			}
 			ev, _ := json.Marshal(map[string]any{"id": "evt_" + id, "type": typ, "created_at": time.Now(), "data": json.RawMessage(data)})
 			ts := strconv.FormatInt(time.Now().Unix(), 10)
 			m := hmac.New(sha256.New, []byte(webhookSecret))
@@ -345,6 +366,10 @@ func fakeRail(t *testing.T, gatewayURL func() string) string {
 		}()
 	})
 	mux.HandleFunc("GET /txn/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if sw.down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		txn, ok := txns[r.PathValue("id")]

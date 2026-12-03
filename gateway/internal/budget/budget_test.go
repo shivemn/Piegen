@@ -338,3 +338,10 @@ func BenchmarkReserve(b *testing.B) {
 		}
 	}
 }
+
+func redisZ(at time.Time, member string) redis.Z {
+	return redis.Z{Score: float64(at.UnixMilli()), Member: member}
+}
+
+// cmd gives tests direct access to the Redis behind b.
+func cmd(b *Budgets) redis.Cmdable { return b.rdb.(redis.Cmdable) }

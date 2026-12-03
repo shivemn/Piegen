@@ -8,6 +8,7 @@
 //	PIEGEN_RAIL_URL       the UPI simulator's URL; without it, authorised payments are not sent
 //	PIEGEN_WEBHOOK_SECRET HMAC secret the simulator signs webhooks with (required with PIEGEN_RAIL_URL)
 //	PIEGEN_PAYER_VPA      the account payments leave from (default user@piegen, the simulator's demo payer)
+//	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
 //	PIEGEN_MIGRATE        "false" to skip applying migrations at start (default true)
 package main
 
@@ -36,6 +37,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
+	"github.com/shivemn/piegen/gateway/internal/reconcile"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/server"
 	"github.com/shivemn/piegen/gateway/internal/store"
@@ -104,6 +106,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 			Decider:  decider,
 			Log:      log,
 		}
+		rec := &reconcile.Reconciler{Store: store.Reconcile{DB: conn}, Decider: decider, Budget: budgets,
+			HoldTTL: budgets.HoldTTL(), Log: log}
 		if railURL := os.Getenv("PIEGEN_RAIL_URL"); railURL != "" {
 			secret := os.Getenv("PIEGEN_WEBHOOK_SECRET")
 			if len(secret) < 16 {
@@ -114,11 +118,21 @@ func run(ctx context.Context, log *slog.Logger) error {
 				PayerVPA: envOr("PIEGEN_PAYER_VPA", "user@piegen"), Log: log,
 			}
 			deps.Payments = svc
+			rec.Payments = svc
 			deps.RailWebhook = &railsim.Webhook{Secret: []byte(secret), Apply: svc.Apply, Log: log}
 		} else {
 			log.Warn("PIEGEN_RAIL_URL is not set: authorised payments are not sent to a rail")
 		}
 		apiHandler = api.Handler(deps)
+
+		if every := envOr("PIEGEN_RECONCILE_EVERY", "1m"); every != "off" {
+			d, err := time.ParseDuration(every)
+			if err != nil || d < time.Second {
+				return fmt.Errorf("PIEGEN_RECONCILE_EVERY: want a duration of at least 1s or \"off\", got %q", every)
+			}
+			go rec.Run(ctx, d)
+			log.Info("reconciler started", "every", d)
+		}
 	} else {
 		log.Warn("PIEGEN_DATABASE_URL is not set: serving /healthz only")
 	}
