@@ -71,7 +71,17 @@ The `Makefile` wraps these (`make test`, `make up`, `make help`). On Windows, ru
 How long the gateway takes to decide a payment, step by step: policy (embedded OPA), budget hold (one Redis Lua call), risk score (one Redis Lua call) and recording the decision. The table is written by `go run ./gateway/cmd/piegen-bench -postgres -readme README.md`.
 
 <!-- bench:start -->
-Not measured yet.
+Decision latency over 5000 payments (after 500 warm-up), each decision recorded in Postgres; Redis and Postgres on the same machine.
+Measured 3 Dec 2026 with go1.27.4 on windows/amd64, 16 CPUs.
+
+| Step | p50 | p95 | p99 |
+| --- | --- | --- | --- |
+| load | 2.566 ms | 4.998 ms | 6.460 ms |
+| policy | 0.000 ms | 1.038 ms | 1.428 ms |
+| budget | 0.716 ms | 2.046 ms | 3.141 ms |
+| risk | 1.023 ms | 2.112 ms | 2.910 ms |
+| record | 7.745 ms | 15.408 ms | 24.521 ms |
+| whole decision | 14.737 ms | 25.166 ms | 38.018 ms |
 <!-- bench:end -->
 
 ## Repository
