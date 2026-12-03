@@ -98,3 +98,14 @@ func TestLedgerHashKnownVector(t *testing.T) {
 		}
 	}
 }
+
+func TestHashOK(t *testing.T) {
+	e := NextEntry(nil, "int_1", EventSettled, []byte(`{"a":1}`), time.Now())
+	if !e.HashOK() {
+		t.Fatal("fresh row")
+	}
+	e.Event = EventReversed
+	if e.HashOK() {
+		t.Fatal("edited row passed")
+	}
+}

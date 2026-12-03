@@ -58,6 +58,7 @@ services:
       PIEGEN_RAIL_URL: http://railsim:8090
       PIEGEN_WEBHOOK_SECRET: local-dev-webhook-secret # must match railsim
       PIEGEN_PAYER_VPA: user@piegen # the simulator's demo payer
+      PIEGEN_RECEIPT_KEY: oMYLKgCL34OjxSgq2srDvUvoaf4nzTXPND7dt5Od5TM= # local only; generate a real one with piegen-keygen
     ports: ["8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }

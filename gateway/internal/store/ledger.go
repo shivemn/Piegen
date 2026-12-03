@@ -63,3 +63,58 @@ func LedgerFirstBrokenSeq(ctx context.Context, q DBTX) (seq int64, ok bool, err 
 	}
 	return s.Int64, !s.Valid, nil
 }
+
+// Ledger reads the ledger.
+type Ledger struct{ DB *sql.DB }
+
+// Rows returns one payment's ledger rows in order.
+func (l Ledger) Rows(ctx context.Context, intentID string) ([]domain.LedgerEntry, error) {
+	rows, err := l.DB.QueryContext(ctx, `SELECT seq, intent_id, event, payload_hash, prev_hash, hash, created_at
+		FROM ledger WHERE intent_id = $1 ORDER BY seq`, intentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.LedgerEntry
+	for rows.Next() {
+		var e domain.LedgerEntry
+		var ev string
+		var payload, prev, hash []byte
+		if err := rows.Scan(&e.Seq, &e.IntentID, &ev, &payload, &prev, &hash, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		e.Event = domain.LedgerEvent(ev)
+		copy(e.PayloadHash[:], payload)
+		copy(e.PrevHash[:], prev)
+		copy(e.Hash[:], hash)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// LedgerStatus is the result of recomputing the whole chain.
+type LedgerStatus struct {
+	OK          bool
+	Rows        int64
+	Head        domain.Hash // hash of the last row; publish it to make history unrewritable
+	HeadSeq     int64
+	FirstBroken int64 // set when !OK
+}
+
+// Verify recomputes every hash in the database and reports the head.
+func (l Ledger) Verify(ctx context.Context) (LedgerStatus, error) {
+	var st LedgerStatus
+	broken, ok, err := LedgerFirstBrokenSeq(ctx, l.DB)
+	if err != nil {
+		return st, err
+	}
+	st.OK, st.FirstBroken = ok, broken
+	var head []byte
+	err = l.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM ledger), seq, hash FROM ledger ORDER BY seq DESC LIMIT 1`).
+		Scan(&st.Rows, &st.HeadSeq, &head)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, nil
+	}
+	copy(st.Head[:], head)
+	return st, err
+}

@@ -59,6 +59,12 @@ func writeField(h interface{ Write([]byte) (int, error) }, s string) {
 	h.Write([]byte(s))
 }
 
+// HashOK reports whether the row's hash matches its own fields. It checks
+// one row on its own; VerifyChain also checks the links between rows.
+func (e LedgerEntry) HashOK() bool {
+	return computeHash(e.PrevHash, e.Seq, e.IntentID, e.Event, e.PayloadHash) == e.Hash
+}
+
 // NextEntry builds the row that follows prev. Pass nil for the first row.
 func NextEntry(prev *LedgerEntry, intentID string, ev LedgerEvent, payload []byte, at time.Time) LedgerEntry {
 	e := LedgerEntry{Seq: 1, IntentID: intentID, Event: ev, PayloadHash: sha256.Sum256(payload), CreatedAt: at}

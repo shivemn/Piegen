@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
 
 It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
 
-> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. In phase C, signed requests ([spec](docs/request-signing.md)), signed mandates, payment intents with idempotency, the embedded OPA policy, the Redis budget scripts, the decision pipeline and the rail client work: a payment now goes from request to settled on the simulator, and a reconciler finishes anything left open (lost webhooks, a rail outage, unanswered approvals, a lost Redis budget). Receipts and ledger verification are next. See the [build plan](docs/design.md#build-plan).
+> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. In phase C, signed requests ([spec](docs/request-signing.md)), signed mandates, payment intents with idempotency, the embedded OPA policy, the Redis budget scripts, the decision pipeline and the rail client work: a payment now goes from request to settled on the simulator, and a reconciler finishes anything left open (lost webhooks, a rail outage, unanswered approvals, a lost Redis budget). Payments get signed receipts that anyone can check offline, and the ledger can be verified over HTTP. See the [build plan](docs/design.md#build-plan).
 
 ## Why
 
@@ -39,7 +39,7 @@ The full design, threat model and all 53 build tasks are in [docs/design.md](doc
 
 ## Run it locally
 
-You need Go 1.24+, and Docker Desktop for the full stack.
+You need Go 1.26+, and Docker Desktop for the full stack.
 
 ```sh
 # tests, with the race detector
@@ -51,6 +51,17 @@ DATABASE_URL=postgres://piegen:piegen@localhost:5432/piegen bash gateway/db/run_
 # the whole stack: Postgres, Valkey, NATS, simulator, gateway
 docker compose -f deploy/docker-compose.yml up -d --build
 curl localhost:8080/healthz
+```
+
+### Check a receipt
+
+Every payment has a receipt signed by the gateway. Anyone can check one offline with just the public key:
+
+```sh
+curl localhost:8080/v1/receipts/key                  # {"key_id": "gw_...", "public_key": "..."}
+python scripts/verify_receipt.py receipt.json <public_key>   # needs: pip install cryptography
+go run ./gateway/cmd/piegen-receipt receipt.json <public_key>  # same check, no Python
+curl localhost:8080/v1/ledger/verify                 # recomputes the whole hash chain
 ```
 
 The `Makefile` wraps these (`make test`, `make up`, `make help`). On Windows, run `make` from Git Bash or WSL, or copy the commands above into PowerShell.
@@ -69,6 +80,7 @@ dashboard/      SvelteKit dashboard
 redteam/        attack scenarios
 loadtest/       k6 scripts
 deploy/         docker compose, deployment config
+scripts/        receipt verifier (Python)
 docs/           design, ADRs, diagrams
 ```
 
@@ -79,7 +91,7 @@ docs/           design, ADRs, diagrams
 | 0 | Groundwork | 1-4 | done |
 | A | Database, ledger, outbox | 5-7 | done |
 | B | UPI simulator | 8-12 | done |
-| C | Gateway core | 13-22 | 13-20 done |
+| C | Gateway core | 13-22 | 13-21 done |
 | D | Risk scoring | 23-27 | |
 | E | Approvals and undo | 28-32 | |
 | F | MCP server, demo agent, red team | 33-38 | |

@@ -50,6 +50,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
+	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/store"
 )
@@ -110,6 +111,10 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 
+	signer, err := receipt.NewSigner(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &env{t: t, db: conn, redis: mr, budgets: budgets, agentID: "agt_shopper", key: key}
 	webhook := &railsim.Webhook{Secret: []byte(webhookSecret)}
 	gw := httptest.NewUnstartedServer(nil)
@@ -141,6 +146,8 @@ func setup(t *testing.T) *env {
 		Decider:     e.decider,
 		Payments:    svc,
 		RailWebhook: webhook,
+		Receipts:    signer,
+		Ledger:      store.Ledger{DB: conn},
 	})
 	gw.Start()
 	t.Cleanup(gw.Close)

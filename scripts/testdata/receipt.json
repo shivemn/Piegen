@@ -1,0 +1,34 @@
+{
+  "receipt": {
+    "agent_id": "agt_shopper",
+    "amount_paise": 12000,
+    "decision": {
+      "decided_at": "2026-12-03T12:00:00Z",
+      "model_version": "rules-v1",
+      "policy_version": "90ae510496a7",
+      "reasons": [],
+      "risk_score": 12,
+      "verdict": "allow"
+    },
+    "intent_id": "int_0123456789abcdef01234567",
+    "issued_at": "2026-12-03T12:00:01Z",
+    "ledger": [
+      {
+        "created_at": "2026-12-03T12:00:00.4Z",
+        "event": "settled",
+        "hash": "d12fd380eabb974179fb6534d5a0cb01e7fb6df9fe1b34e9882eabcb4bc39e31",
+        "payload_hash": "6dc9e2aea9ef5f7199c26f22fe406e3c720bbb34170b6847c9b37a2c27b8f0fd",
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "seq": 1
+      }
+    ],
+    "mandate_id": "man_weekly01",
+    "mandate_version": 1,
+    "payee_vpa": "dairy@ybl",
+    "rail_txn_id": "txn_9f8e7d6c5b4a39281706",
+    "state": "settled",
+    "version": "piegen.receipt.v1"
+  },
+  "key_id": "gw_b600306cfa76723f",
+  "signature": "YZaBmAFEzLNyob3iYmkuHIXRBMzOtx7SdKfAZdoQr9n+n8XFk0Q4BeTnHZq8lNPrrewNedK8kMYqiMYCjRuzDw=="
+}

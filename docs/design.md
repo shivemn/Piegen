@@ -350,7 +350,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **18. Decision pipeline** (MVP): auth, idempotency, policy, budget, risk, verdict, with reason codes and timing spans. Done when the pipeline returns correct verdicts for a 30-case table test.
 - [x] **19. Rail client** (MVP): a Rail interface with the simulator as its first implementation; submit, webhook handler, settle and fail transitions. Done when a payment goes from received to settled end to end.
 - [x] **20. Reconciler**: resolves pending-check payments, repairs Redis drift from Postgres, expires holds. Done when a deleted Redis key is rebuilt correctly.
-- [ ] **21. Receipts and verify** (MVP): gateway-signed JSON receipts, `GET /v1/ledger/verify`. Done when an offline script verifies a receipt with the public key.
+- [x] **21. Receipts and verify** (MVP): gateway-signed JSON receipts, `GET /v1/ledger/verify`. Done when an offline script verifies a receipt with the public key.
 - [ ] **22. Latency baseline**: Go benchmarks for policy, budget and the full pipeline. Done when numbers are recorded in the README.
 
 ### Phase D: Risk (5 tasks)

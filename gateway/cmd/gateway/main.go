@@ -8,13 +8,17 @@
 //	PIEGEN_RAIL_URL       the UPI simulator's URL; without it, authorised payments are not sent
 //	PIEGEN_WEBHOOK_SECRET HMAC secret the simulator signs webhooks with (required with PIEGEN_RAIL_URL)
 //	PIEGEN_PAYER_VPA      the account payments leave from (default user@piegen, the simulator's demo payer)
+//	PIEGEN_RECEIPT_KEY    base64 Ed25519 seed that signs receipts (piegen-keygen's private_seed);
+//	                      without it a throwaway key is used and old receipts stop verifying on restart
 //	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
 //	PIEGEN_MIGRATE        "false" to skip applying migrations at start (default true)
 package main
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -37,6 +41,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
+	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/reconcile"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/server"
@@ -104,7 +109,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 			Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
 			Intents:  &intents.Service{Store: store.Intents{DB: conn}},
 			Decider:  decider,
+			Ledger:   store.Ledger{DB: conn},
 			Log:      log,
+		}
+		if deps.Receipts, err = receiptSigner(log); err != nil {
+			return err
 		}
 		rec := &reconcile.Reconciler{Store: store.Reconcile{DB: conn}, Decider: decider, Budget: budgets,
 			HoldTTL: budgets.HoldTTL(), Log: log}
@@ -138,6 +147,29 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 
 	return server.Run(ctx, addr, server.Routes(apiHandler), 10*time.Second, log)
+}
+
+// receiptSigner loads PIEGEN_RECEIPT_KEY, or makes a throwaway key for local runs.
+func receiptSigner(log *slog.Logger) (*receipt.Signer, error) {
+	seed := make([]byte, 32)
+	if v := os.Getenv("PIEGEN_RECEIPT_KEY"); v != "" {
+		b, err := base64.StdEncoding.DecodeString(v)
+		if err != nil {
+			return nil, fmt.Errorf("PIEGEN_RECEIPT_KEY: %w", err)
+		}
+		seed = b
+	} else {
+		if _, err := rand.Read(seed); err != nil {
+			return nil, err
+		}
+		log.Warn("PIEGEN_RECEIPT_KEY is not set: receipts are signed with a throwaway key until restart")
+	}
+	s, err := receipt.NewSigner(seed)
+	if err != nil {
+		return nil, fmt.Errorf("PIEGEN_RECEIPT_KEY: %w", err)
+	}
+	log.Info("receipt key", "key_id", s.KeyID())
+	return s, nil
 }
 
 func envOr(key, def string) string {

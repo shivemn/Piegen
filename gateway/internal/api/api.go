@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
+	"github.com/shivemn/piegen/gateway/internal/receipt"
+	"github.com/shivemn/piegen/gateway/internal/store"
 )
 
 // Deps are the services behind the API.
@@ -29,7 +32,15 @@ type Deps struct {
 	// RailWebhook receives the rail's signed payment events. It is checked
 	// by its own HMAC signature, not by request signing.
 	RailWebhook http.Handler
+	Receipts    *receipt.Signer // optional: signs receipts
+	Ledger      Ledger          // optional: receipts' ledger rows and /v1/ledger/verify
 	Log         *slog.Logger
+}
+
+// Ledger reads the hash-chained ledger.
+type Ledger interface {
+	Rows(ctx context.Context, intentID string) ([]domain.LedgerEntry, error)
+	Verify(ctx context.Context) (store.LedgerStatus, error)
 }
 
 // Submitter sends authorised payments to the rail.
@@ -52,6 +63,9 @@ type Decider interface {
 //	POST /v1/mandates/{id}/revoke     user  end the active version
 //	POST /v1/intents                  agent start a payment and get the decision (201, or 200 for a retry)
 //	GET  /v1/intents/{id}             agent a payment's state and decision
+//	GET  /v1/intents/{id}/receipt     agent a signed receipt for the payment
+//	GET  /v1/receipts/key             open  the public key receipts are signed with
+//	GET  /v1/ledger/verify            open  recompute the ledger's hash chain
 //	POST /v1/rail/webhooks            rail  payment results (HMAC-signed by the rail)
 func Handler(d Deps) http.Handler {
 	mux := http.NewServeMux()
@@ -134,6 +148,60 @@ func Handler(d Deps) http.Handler {
 
 	if d.RailWebhook != nil {
 		mux.Handle("POST /v1/rail/webhooks", d.RailWebhook)
+	}
+	if d.Receipts != nil && d.Ledger != nil {
+		mux.Handle("GET /v1/intents/{id}/receipt", agent(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			rec, err := d.Intents.Get(r.Context(), p.ID, r.PathValue("id"))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			var dec *domain.Decision
+			if d.Decider != nil {
+				if x, err := d.Decider.Decision(r.Context(), rec.ID); err == nil {
+					dec = &x
+				} else if !errors.Is(err, pipeline.ErrNoDecision) {
+					writeErr(w, err)
+					return
+				}
+			}
+			rows, err := d.Ledger.Rows(r.Context(), rec.ID)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			signed, err := d.Receipts.Sign(receipt.Build(rec.Intent, rec.MandateVersion, dec, rows, time.Now()))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, signed)
+		}))
+		mux.HandleFunc("GET /v1/receipts/key", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			writeJSON(w, http.StatusOK, map[string]string{
+				"key_id": d.Receipts.KeyID(), "algorithm": "ed25519",
+				"public_key": base64.StdEncoding.EncodeToString(d.Receipts.Public()),
+			})
+		})
+	}
+	if d.Ledger != nil {
+		mux.HandleFunc("GET /v1/ledger/verify", func(w http.ResponseWriter, r *http.Request) {
+			st, err := d.Ledger.Verify(r.Context())
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := map[string]any{"ok": st.OK, "rows": st.Rows}
+			if st.Rows > 0 {
+				out["head_seq"], out["head_hash"] = st.HeadSeq, hex.EncodeToString(st.Head[:])
+			}
+			if !st.OK {
+				out["first_broken_seq"] = st.FirstBroken
+			}
+			writeJSON(w, http.StatusOK, out)
+		})
 	}
 
 	mux.Handle("POST /v1/mandates/preview", user(func(w http.ResponseWriter, r *http.Request) {
