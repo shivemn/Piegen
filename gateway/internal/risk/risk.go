@@ -22,6 +22,7 @@ type Input struct {
 type Score struct {
 	Value        int
 	ModelVersion string
+	Signals      []string // what raised the score, most serious first
 }
 
 // Scorer rates one payment.

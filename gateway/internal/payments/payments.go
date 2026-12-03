@@ -48,8 +48,13 @@ type Service struct {
 	Store    Store
 	Budget   Budget
 	PayerVPA string // the account money leaves from
-	Now      func() time.Time
-	Log      *slog.Logger
+	// History, if set, learns from each settled payment (the risk rules'
+	// per-agent amounts and payees).
+	History interface {
+		Observe(ctx context.Context, agentID, payee string, amount domain.Money) error
+	}
+	Now func() time.Time
+	Log *slog.Logger
 }
 
 // Submit sends an authorised (or already submitted) payment to the rail and
@@ -166,6 +171,11 @@ func (s *Service) finish(ctx context.Context, rec intents.Record, tx rail.Txn) (
 	// duplicate webhook re-running them is harmless.
 	if to == domain.StateSettled {
 		_, _, err = s.Budget.Settle(ctx, rec.MandateID, rec.ID, rec.Amount)
+		if moved && s.History != nil { // once per payment, not per duplicate webhook
+			if herr := s.History.Observe(ctx, rec.AgentID, rec.PayeeVPA, rec.Amount); herr != nil {
+				s.log().Warn("risk history update failed", "intent", rec.ID, "err", herr)
+			}
+		}
 	} else {
 		_, _, err = s.Budget.Release(ctx, rec.MandateID, rec.ID)
 	}

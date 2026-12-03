@@ -100,9 +100,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("policy loaded", "version", engine.Version())
 
 		budgets := budget.New(rdb, budget.Config{})
+		features := risk.RedisFeatures{Client: rdb}
 		decider := &pipeline.Pipeline{
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-			Budget: budgets, Risk: risk.None{}, Recorder: store.Decisions{DB: conn}, Log: log,
+			Budget: budgets, Risk: risk.Rules{Store: features}, Recorder: store.Decisions{DB: conn}, Log: log,
 		}
 		deps := api.Deps{
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
@@ -124,7 +125,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			svc := &payments.Service{
 				Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn}, Budget: budgets,
-				PayerVPA: envOr("PIEGEN_PAYER_VPA", "user@piegen"), Log: log,
+				PayerVPA: envOr("PIEGEN_PAYER_VPA", "user@piegen"), History: features, Log: log,
 			}
 			deps.Payments = svc
 			rec.Payments = svc

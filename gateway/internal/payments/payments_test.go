@@ -183,6 +183,26 @@ func TestReceivedToSettled(t *testing.T) {
 	budgetIs(t, b, 300, 0)
 }
 
+type history struct{ seen []string }
+
+func (h *history) Observe(_ context.Context, agent, payee string, amount domain.Money) error {
+	h.seen = append(h.seen, fmt.Sprint(agent, " ", payee, " ", int64(amount)))
+	return nil
+}
+
+func TestSettledPaymentsTeachTheRiskHistoryOnce(t *testing.T) {
+	svc, _, r, _, rec := fixture(t)
+	h := &history{}
+	svc.History = h
+	svc.Submit(ctx, rec)
+	tx := r.settle("int_1", rail.Settled)
+	svc.Apply(ctx, tx)
+	svc.Apply(ctx, tx) // duplicate webhook
+	if len(h.seen) != 1 || h.seen[0] != "agt_1 dairy@ybl 30000" {
+		t.Fatalf("history saw %v", h.seen)
+	}
+}
+
 func TestRailRejectionFailsAndFreesTheHold(t *testing.T) {
 	svc, st, r, b, rec := fixture(t)
 	r.reject = "dairy@ybl"
