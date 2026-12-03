@@ -21,7 +21,7 @@ jupyter nbconvert --to notebook --execute --inplace train.ipynb   # or open it i
 | `train.ipynb` | the walk-through with results and the threshold choice |
 | `model/eval.json`, `model/pr_curve.png` | the evaluation |
 
-The notebook writes the model to `gateway/internal/risk/model/piegen-risk.json` and 1,000 test payments to `gateway/internal/risk/testdata/parity.csv`; the gateway's tests check that Go computes the same features and the same score for each.
+The notebook writes the model to `gateway/internal/risk/model/piegen-risk.json` and 1,000 test payments to `gateway/internal/risk/testdata/parity.csv`; the gateway's tests check that Go computes the same features and the same score for each (they agree to about 1e-16), and the gateway builds the model into its binary (`gateway/internal/risk/gbdt`).
 
 ## The data
 

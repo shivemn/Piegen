@@ -101,9 +101,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 
 		budgets := budget.New(rdb, budget.Config{})
 		features := risk.RedisFeatures{Client: rdb}
+		var scorer risk.Scorer = risk.Rules{Store: features}
+		if trees, err := risk.LoadModel(); err != nil {
+			log.Error("risk model failed to load; scoring with the rules alone", "err", err)
+		} else {
+			scorer = risk.Model{Store: features, Trees: trees}
+			log.Info("risk model loaded", "version", trees.Version(), "trees", trees.Trees())
+		}
 		decider := &pipeline.Pipeline{
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-			Budget: budgets, Risk: risk.Rules{Store: features}, Recorder: store.Decisions{DB: conn}, Log: log,
+			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn}, Log: log,
 		}
 		deps := api.Deps{
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},

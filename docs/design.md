@@ -358,7 +358,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **23. Rule-based score** (MVP): z-score, new payee, burst, night-time and near-cap features, combined into 0 to 100. Done when each rule has a test.
 - [x] **24. Synthetic data**: Python generator for normal, injected, looping and stolen-key agents, with labels. Done when the dataset and its generator config are versioned.
 - [x] **25. Train and evaluate**: LightGBM, precision and recall per threshold, a precision-recall curve, threshold choice written down. Done when the evaluation notebook runs from a clean checkout.
-- [ ] **26. Go tree evaluator**: load the exported model, score in pure Go. Done when Go and Python scores match within 1e-6 on 1,000 samples.
+- [x] **26. Go tree evaluator**: load the exported model, score in pure Go. Done when Go and Python scores match within 1e-6 on 1,000 samples.
 - [ ] **27. Scorer interface**: `RiskScorer` interface and a gRPC contract for Detektive. Done when a stub scorer can be swapped in by config.
 
 ### Phase E: Approvals and undo (5 tasks)

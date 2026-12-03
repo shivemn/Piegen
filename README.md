@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
 
 It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
 
-> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. In phase C, signed requests ([spec](docs/request-signing.md)), signed mandates, payment intents with idempotency, the embedded OPA policy, the Redis budget scripts, the decision pipeline and the rail client work: a payment now goes from request to settled on the simulator, and a reconciler finishes anything left open (lost webhooks, a rail outage, unanswered approvals, a lost Redis budget). Payments get signed receipts that anyone can check offline, and the ledger can be verified over HTTP. In phase D, a rule-based risk score (unusual amount, new payee, bursts, night-time, amounts just under a limit) and a LightGBM model trained on synthetic agents ([results](ml/README.md)) are in place; the model is scored in pure Go next. See the [build plan](docs/design.md#build-plan).
+> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. In phase C, signed requests ([spec](docs/request-signing.md)), signed mandates, payment intents with idempotency, the embedded OPA policy, the Redis budget scripts, the decision pipeline and the rail client work: a payment now goes from request to settled on the simulator, and a reconciler finishes anything left open (lost webhooks, a rail outage, unanswered approvals, a lost Redis budget). Payments get signed receipts that anyone can check offline, and the ledger can be verified over HTTP. In phase D, a rule-based risk score (unusual amount, new payee, bursts, night-time, amounts just under a limit) and a LightGBM model trained on synthetic agents ([results](ml/README.md)) score every payment; the gateway evaluates the model in pure Go, matching Python's scores to 1e-16, in under a microsecond. See the [build plan](docs/design.md#build-plan).
 
 ## Why
 
@@ -100,7 +100,7 @@ docs/           design, ADRs, diagrams
 | A | Database, ledger, outbox | 5-7 | done |
 | B | UPI simulator | 8-12 | done |
 | C | Gateway core | 13-22 | 13-21 done |
-| D | Risk scoring | 23-27 | 23-25 done |
+| D | Risk scoring | 23-27 | 23-26 done |
 | E | Approvals and undo | 28-32 | |
 | F | MCP server, demo agent, red team | 33-38 | |
 | G | Dashboard | 39-43 | |

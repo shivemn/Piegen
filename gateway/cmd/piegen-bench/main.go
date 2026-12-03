@@ -78,7 +78,7 @@ func run(n, warmup int, usePG bool, readme string) error {
 	p := &pipeline.Pipeline{
 		Agents: fixed{agent: agent}, Mandates: fixed{mandate: mandate}, Policy: engine,
 		Budget: budget.New(rdb, budget.Config{RateLimit: 1 << 30}),
-		Risk:   risk.Rules{Store: risk.RedisFeatures{Client: rdb}}, Recorder: &memRecorder{},
+		Risk:   riskScorer(rdb), Recorder: &memRecorder{},
 	}
 	newIntent := func(i int) (intents.Record, error) {
 		in, err := domain.NewIntent(fmt.Sprintf("int_bench%015d", i), agent.ID, mandate.ID, fmt.Sprint("k", i),
@@ -243,4 +243,15 @@ func (r *memRecorder) Decision(_ context.Context, id string) (domain.Decision, e
 		return d.(domain.Decision), nil
 	}
 	return domain.Decision{}, pipeline.ErrNoDecision
+}
+
+// riskScorer is the gateway's: the model, with the rules for reasons.
+func riskScorer(rdb *redis.Client) risk.Scorer {
+	features := risk.RedisFeatures{Client: rdb}
+	trees, err := risk.LoadModel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "risk model:", err, "- measuring with the rules alone")
+		return risk.Rules{Store: features}
+	}
+	return risk.Model{Store: features, Trees: trees}
 }
