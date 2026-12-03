@@ -345,7 +345,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **13. Agent identity** (MVP): Ed25519 key pairs, a written request-signing spec, verification middleware, nonce and timestamp replay checks. Done when replayed and tampered requests are rejected.
 - [x] **14. Mandates** (MVP): create, user signature, revoke, versioning. Done when an edited mandate fails verification.
 - [x] **15. Intent API with idempotency** (MVP): `POST /v1/intents`; same key returns the first response. Done when 50 parallel retries create one payment.
-- [ ] **16. Budget and rate scripts** (MVP): one Redis Lua script for idempotency, rate limit and hold; scripts for settle and release. Done when unit tests cover cap edges.
+- [x] **16. Budget and rate scripts** (MVP): one Redis Lua script for idempotency, rate limit and hold; scripts for settle and release. Done when unit tests cover cap edges.
 - [x] **17. Embedded policy** (MVP): OPA as a Go library, starter Rego rules, `opa test` in CI, policy version stored on each decision. Done when each rule has an allow and a deny test.
 - [ ] **18. Decision pipeline** (MVP): auth, idempotency, policy, budget, risk, verdict, with reason codes and timing spans. Done when the pipeline returns correct verdicts for a 30-case table test.
 - [ ] **19. Rail client** (MVP): a Rail interface with the simulator as its first implementation; submit, webhook handler, settle and fail transitions. Done when a payment goes from received to settled end to end.

@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
 
 It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
 
-> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. Phase C has started: signed requests ([spec](docs/request-signing.md)) and signed mandates work; the decision pipeline is next. See the [build plan](docs/design.md#build-plan).
+> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. In phase C, signed requests ([spec](docs/request-signing.md)), signed mandates, payment intents with idempotency, the embedded OPA policy and the Redis budget scripts work; the decision pipeline is next. See the [build plan](docs/design.md#build-plan).
 
 ## Why
 
@@ -79,7 +79,7 @@ docs/           design, ADRs, diagrams
 | 0 | Groundwork | 1-4 | done |
 | A | Database, ledger, outbox | 5-7 | done |
 | B | UPI simulator | 8-12 | done |
-| C | Gateway core | 13-22 | 13-15, 17 done |
+| C | Gateway core | 13-22 | 13-17 done |
 | D | Risk scoring | 23-27 | |
 | E | Approvals and undo | 28-32 | |
 | F | MCP server, demo agent, red team | 33-38 | |
