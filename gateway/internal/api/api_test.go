@@ -65,6 +65,11 @@ func (c *client) do(method, path string, body any) (*httptest.ResponseRecorder, 
 
 func setup(t *testing.T) (shi, agent *client) {
 	t.Helper()
+	return setupWith(t, nil)
+}
+
+func setupWith(t *testing.T, change func(*Deps)) (shi, agent *client) {
+	t.Helper()
 	shiPub, shiKey, _ := ed25519.GenerateKey(nil)
 	agentPub, agentKey, _ := ed25519.GenerateKey(nil)
 
@@ -75,7 +80,7 @@ func setup(t *testing.T) (shi, agent *client) {
 	st.Users["usr_shi"] = shiPub
 	st.Agents["agt_shopper"] = "usr_shi"
 
-	h := Handler(Deps{
+	deps := Deps{
 		Verifier: &auth.Verifier{
 			Keys:   keyStore{users: st.Users, agents: map[string]ed25519.PublicKey{"agt_shopper": agentPub}},
 			Nonces: &auth.MemoryNonces{Now: func() time.Time { return now }},
@@ -83,7 +88,11 @@ func setup(t *testing.T) (shi, agent *client) {
 		},
 		Mandates: &mandates.Service{Store: st, Now: func() time.Time { return now }},
 		Intents:  &intents.Service{Store: intentStore, Now: func() time.Time { return now }},
-	})
+	}
+	if change != nil {
+		change(&deps)
+	}
+	h := Handler(deps)
 	return &client{t: t, h: h, keyID: "usr_shi", key: shiKey}, &client{t: t, h: h, keyID: "agt_shopper", key: agentKey}
 }
 

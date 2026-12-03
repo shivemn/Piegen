@@ -56,6 +56,12 @@ func (s Mandates) Latest(ctx context.Context, id string) (domain.Mandate, error)
 	return scanMandate(row)
 }
 
+// Version returns one exact version, whatever its status.
+func (s Mandates) Version(ctx context.Context, id string, version int) (domain.Mandate, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT `+mandateColumns+` FROM mandates WHERE id = $1 AND version = $2`, id, version)
+	return scanMandate(row)
+}
+
 func scanMandate(row *sql.Row) (domain.Mandate, error) {
 	var m domain.Mandate
 	var payees, cats, status string

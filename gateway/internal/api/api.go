@@ -2,16 +2,21 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
+	"github.com/shivemn/piegen/gateway/internal/pipeline"
 )
 
 // Deps are the services behind the API.
@@ -19,6 +24,14 @@ type Deps struct {
 	Verifier *auth.Verifier
 	Mandates *mandates.Service
 	Intents  *intents.Service
+	Decider  Decider // optional: without it, payments stay "received"
+	Log      *slog.Logger
+}
+
+// Decider is the decision pipeline.
+type Decider interface {
+	Decide(ctx context.Context, rec intents.Record) (pipeline.Result, error)
+	Decision(ctx context.Context, intentID string) (domain.Decision, error)
 }
 
 // Handler returns the /v1 routes. Every route requires a signed request.
@@ -28,8 +41,8 @@ type Deps struct {
 //	GET  /v1/mandates/{id}            user  latest version
 //	POST /v1/mandates/{id}/versions   user  replace with a new signed version
 //	POST /v1/mandates/{id}/revoke     user  end the active version
-//	POST /v1/intents                  agent start a payment (201, or 200 for a retry)
-//	GET  /v1/intents/{id}             agent a payment's state
+//	POST /v1/intents                  agent start a payment and get the decision (201, or 200 for a retry)
+//	GET  /v1/intents/{id}             agent a payment's state and decision
 func Handler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	user := func(h http.HandlerFunc) http.Handler { return d.Verifier.Require(auth.KindUser, h) }
@@ -54,7 +67,26 @@ func Handler(d Deps) http.Handler {
 			status = http.StatusOK
 			w.Header().Set("Idempotent-Replay", "true")
 		}
-		writeJSON(w, status, intentToJSON(rec))
+		out := intentToJSON(rec)
+		if d.Decider != nil {
+			// A retry of a payment that couldn't be decided runs the checks again.
+			res, err := d.Decider.Decide(r.Context(), rec)
+			if err != nil {
+				d.log().Error("decision failed", "intent", rec.ID, "err", err)
+				w.Header().Set("Retry-After", "1")
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+					"error": "decision_unavailable", "intent_id": rec.ID,
+					"message": "the payment was recorded but not decided; no money moved. Retry with the same idempotency key.",
+				})
+				return
+			}
+			if res.Fresh {
+				w.Header().Set("Server-Timing", serverTiming(res.Spans))
+			}
+			out = intentToJSON(res.Record)
+			out.Decision = decisionToJSON(res.Decision)
+		}
+		writeJSON(w, status, out)
 	}))
 
 	mux.Handle("GET /v1/intents/{id}", agent(func(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +96,18 @@ func Handler(d Deps) http.Handler {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, intentToJSON(rec))
+		out := intentToJSON(rec)
+		if d.Decider != nil {
+			dec, err := d.Decider.Decision(r.Context(), rec.ID)
+			switch {
+			case err == nil:
+				out.Decision = decisionToJSON(dec)
+			case !errors.Is(err, pipeline.ErrNoDecision):
+				writeErr(w, err)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
 	}))
 
 	mux.Handle("POST /v1/mandates/preview", user(func(w http.ResponseWriter, r *http.Request) {
@@ -185,17 +228,57 @@ func decodeMandate(w http.ResponseWriter, r *http.Request) (domain.Mandate, bool
 
 // IntentJSON is the wire form of a payment intent.
 type IntentJSON struct {
-	ID             string    `json:"id"`
-	State          string    `json:"state"`
-	MandateID      string    `json:"mandate_id"`
-	MandateVersion int       `json:"mandate_version"`
-	PayeeVPA       string    `json:"payee_vpa"`
-	Category       string    `json:"category"`
-	AmountPaise    int64     `json:"amount_paise"`
-	Purpose        string    `json:"purpose"`
-	IdempotencyKey string    `json:"idempotency_key"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             string        `json:"id"`
+	State          string        `json:"state"`
+	MandateID      string        `json:"mandate_id"`
+	MandateVersion int           `json:"mandate_version"`
+	PayeeVPA       string        `json:"payee_vpa"`
+	Category       string        `json:"category"`
+	AmountPaise    int64         `json:"amount_paise"`
+	Purpose        string        `json:"purpose"`
+	IdempotencyKey string        `json:"idempotency_key"`
+	CreatedAt      time.Time     `json:"created_at"`
+	UpdatedAt      time.Time     `json:"updated_at"`
+	Decision       *DecisionJSON `json:"decision,omitempty"`
+}
+
+// DecisionJSON is the wire form of a decision.
+type DecisionJSON struct {
+	Verdict       string    `json:"verdict"`
+	Reasons       []string  `json:"reasons"`
+	RiskScore     int       `json:"risk_score"`
+	PolicyVersion string    `json:"policy_version"`
+	ModelVersion  string    `json:"model_version"`
+	LatencyUS     int64     `json:"latency_us"`
+	DecidedAt     time.Time `json:"decided_at"`
+}
+
+func decisionToJSON(d domain.Decision) *DecisionJSON {
+	rs := make([]string, 0, len(d.Reasons))
+	for _, r := range d.Reasons {
+		rs = append(rs, string(r))
+	}
+	return &DecisionJSON{
+		Verdict: string(d.Verdict), Reasons: rs, RiskScore: d.RiskScore, PolicyVersion: d.PolicyVersion,
+		ModelVersion: d.ModelVersion, LatencyUS: d.Latency.Microseconds(), DecidedAt: d.DecidedAt.UTC(),
+	}
+}
+
+// serverTiming renders the pipeline's steps for the Server-Timing header,
+// which browser dev tools and curl -v show directly.
+func serverTiming(spans []pipeline.Span) string {
+	parts := make([]string, 0, len(spans))
+	for _, s := range spans {
+		parts = append(parts, fmt.Sprintf("%s;dur=%.3f", s.Name, float64(s.Dur.Microseconds())/1000))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (d Deps) log() *slog.Logger {
+	if d.Log != nil {
+		return d.Log
+	}
+	return slog.Default()
 }
 
 func intentToJSON(r intents.Record) IntentJSON {

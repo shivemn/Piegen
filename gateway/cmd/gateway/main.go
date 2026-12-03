@@ -4,6 +4,7 @@
 //
 //	PIEGEN_GATEWAY_ADDR   listen address (default :8080)
 //	PIEGEN_DATABASE_URL   Postgres URL; without it the gateway serves only /healthz
+//	PIEGEN_REDIS_URL      Redis or Valkey URL (budgets, rate limits, nonces); required with a database
 //	PIEGEN_MIGRATE        "false" to skip applying migrations at start (default true)
 package main
 
@@ -19,13 +20,18 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/shivemn/piegen/gateway/db"
 	"github.com/shivemn/piegen/gateway/internal/api"
 	"github.com/shivemn/piegen/gateway/internal/auth"
+	"github.com/shivemn/piegen/gateway/internal/budget"
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/migrate"
+	"github.com/shivemn/piegen/gateway/internal/pipeline"
+	"github.com/shivemn/piegen/gateway/internal/policy"
+	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/server"
 	"github.com/shivemn/piegen/gateway/internal/store"
 )
@@ -69,17 +75,61 @@ func run(ctx context.Context, log *slog.Logger) error {
 			log.Info("migrations applied", "versions", applied)
 		}
 
+		rdb, err := openRedis(ctx, os.Getenv("PIEGEN_REDIS_URL"))
+		if err != nil {
+			return err
+		}
+		defer rdb.Close()
+
+		engine, err := policy.New(ctx)
+		if err != nil {
+			return err
+		}
+		log.Info("policy loaded", "version", engine.Version())
+
+		decider := &pipeline.Pipeline{
+			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
+			Budget: budget.New(rdb, budget.Config{}), Risk: risk.None{}, Recorder: store.Decisions{DB: conn},
+			Log: log,
+		}
 		apiHandler = api.Handler(api.Deps{
-			// In-memory nonces are right for one instance; Redis replaces them in task 16.
-			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: &auth.MemoryNonces{}},
+			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
 			Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
 			Intents:  &intents.Service{Store: store.Intents{DB: conn}},
+			Decider:  decider,
+			Log:      log,
 		})
 	} else {
 		log.Warn("PIEGEN_DATABASE_URL is not set: serving /healthz only")
 	}
 
 	return server.Run(ctx, addr, server.Routes(apiHandler), 10*time.Second, log)
+}
+
+// openRedis connects and waits up to 30 s for Redis, like openDB.
+func openRedis(ctx context.Context, url string) (*redis.Client, error) {
+	if url == "" {
+		return nil, fmt.Errorf("PIEGEN_REDIS_URL is required when PIEGEN_DATABASE_URL is set")
+	}
+	opt, err := redis.ParseURL(url)
+	if err != nil {
+		return nil, fmt.Errorf("PIEGEN_REDIS_URL: %w", err)
+	}
+	rdb := redis.NewClient(opt)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err = rdb.Ping(pingCtx).Err()
+		cancel()
+		if err == nil {
+			return rdb, nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			rdb.Close()
+			return nil, fmt.Errorf("redis unreachable: %w", err)
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // openDB connects and waits up to 30 s for Postgres, which may still be

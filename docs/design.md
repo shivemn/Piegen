@@ -170,7 +170,7 @@ Three checks run in a fixed order: policy (is it allowed?), budget (is there mon
 
 **Policy (OPA, embedded)**
 
-- Rules live in `policy/*.rego`, are versioned, and every decision stores the policy version it used.
+- Rules live in `gateway/policy/*.rego` (embedded in the gateway binary), are versioned, and every decision stores the policy version it used.
 - Input to a rule: the mandate, the payment, the agent's status, and the current time in IST.
 - Starter rules: payee or category in the mandate; amount at or under the per-payment cap; inside the mandate window; agent active; purpose text matches the mandate purpose (an exact category tag, not free-text matching).
 - Output: `allow`, `deny` with reason codes, or `require_approval` with reason codes.
@@ -347,7 +347,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **15. Intent API with idempotency** (MVP): `POST /v1/intents`; same key returns the first response. Done when 50 parallel retries create one payment.
 - [x] **16. Budget and rate scripts** (MVP): one Redis Lua script for idempotency, rate limit and hold; scripts for settle and release. Done when unit tests cover cap edges.
 - [x] **17. Embedded policy** (MVP): OPA as a Go library, starter Rego rules, `opa test` in CI, policy version stored on each decision. Done when each rule has an allow and a deny test.
-- [ ] **18. Decision pipeline** (MVP): auth, idempotency, policy, budget, risk, verdict, with reason codes and timing spans. Done when the pipeline returns correct verdicts for a 30-case table test.
+- [x] **18. Decision pipeline** (MVP): auth, idempotency, policy, budget, risk, verdict, with reason codes and timing spans. Done when the pipeline returns correct verdicts for a 30-case table test.
 - [ ] **19. Rail client** (MVP): a Rail interface with the simulator as its first implementation; submit, webhook handler, settle and fail transitions. Done when a payment goes from received to settled end to end.
 - [ ] **20. Reconciler**: resolves pending-check payments, repairs Redis drift from Postgres, expires holds. Done when a deleted Redis key is rebuilt correctly.
 - [ ] **21. Receipts and verify** (MVP): gateway-signed JSON receipts, `GET /v1/ledger/verify`. Done when an offline script verifies a receipt with the public key.

@@ -53,6 +53,7 @@ const (
 	ReasonOverApprovalAmount Reason = "over_approval_threshold"
 	ReasonRiskHigh           Reason = "risk_high"
 	ReasonRiskElevated       Reason = "risk_elevated"
+	ReasonRiskUnavailable    Reason = "risk_unavailable" // the scorer failed; a human decides
 	ReasonIrreversible       Reason = "irreversible_action"
 )
 

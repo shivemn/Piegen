@@ -7,7 +7,7 @@ import (
 )
 
 // MemoryNonces is an in-process NonceStore. It is correct for one gateway
-// instance; with several, use the Redis store (task 16) so every instance
+// instance; with several, use RedisNonces so every instance
 // sees every nonce.
 type MemoryNonces struct {
 	Now func() time.Time
