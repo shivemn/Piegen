@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/shivemn/piegen/gateway/internal/auth"
+	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 )
 
@@ -66,6 +68,9 @@ func setup(t *testing.T) (shi, agent *client) {
 	shiPub, shiKey, _ := ed25519.GenerateKey(nil)
 	agentPub, agentKey, _ := ed25519.GenerateKey(nil)
 
+	intentStore = intents.NewMemStore()
+	intentStore.Mandates["man_weekly01"] = domain.Mandate{ID: "man_weekly01", Version: 1, AgentID: "agt_shopper"}
+
 	st := mandates.NewMemStore()
 	st.Users["usr_shi"] = shiPub
 	st.Agents["agt_shopper"] = "usr_shi"
@@ -77,6 +82,7 @@ func setup(t *testing.T) (shi, agent *client) {
 			Now:    func() time.Time { return now },
 		},
 		Mandates: &mandates.Service{Store: st, Now: func() time.Time { return now }},
+		Intents:  &intents.Service{Store: intentStore, Now: func() time.Time { return now }},
 	})
 	return &client{t: t, h: h, keyID: "usr_shi", key: shiKey}, &client{t: t, h: h, keyID: "agt_shopper", key: agentKey}
 }
@@ -179,5 +185,51 @@ func TestMandateAPIRefusals(t *testing.T) {
 	rec, out = shi.do(http.MethodPost, "/v1/mandates/man_weekly01/versions", signViaPreview(t, shi, weekly(3)))
 	if rec.Code != http.StatusConflict || out["error"] != "version_conflict" {
 		t.Fatalf("skipped version: %d %v", rec.Code, out)
+	}
+}
+
+var intentStore *intents.MemStore
+
+func TestIntentsOverHTTP(t *testing.T) {
+	shi, agent := setup(t)
+	pay := map[string]any{"mandate_id": "man_weekly01", "payee_vpa": "dairy@ybl", "category": "groceries",
+		"amount_paise": 12000, "purpose": "milk", "idempotency_key": "order-42"}
+
+	rec, out := agent.do(http.MethodPost, "/v1/intents", pay)
+	if rec.Code != http.StatusCreated || out["state"] != "received" || rec.Header().Get("Idempotent-Replay") != "" {
+		t.Fatalf("create: %d %v", rec.Code, out)
+	}
+	id := out["id"].(string)
+
+	rec, out = agent.do(http.MethodPost, "/v1/intents", pay)
+	if rec.Code != http.StatusOK || out["id"] != id || rec.Header().Get("Idempotent-Replay") != "true" {
+		t.Fatalf("retry: %d %v", rec.Code, out)
+	}
+
+	pay["amount_paise"] = 99000
+	rec, out = agent.do(http.MethodPost, "/v1/intents", pay)
+	if rec.Code != http.StatusUnprocessableEntity || out["error"] != "idempotency_key_reused" {
+		t.Fatalf("key reused: %d %v", rec.Code, out)
+	}
+
+	rec, out = agent.do(http.MethodGet, "/v1/intents/"+id, nil)
+	if rec.Code != http.StatusOK || out["amount_paise"] != float64(12000) {
+		t.Fatalf("get: %d %v", rec.Code, out)
+	}
+	rec, _ = agent.do(http.MethodGet, "/v1/intents/int_nope", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown: %d", rec.Code)
+	}
+
+	// Users do not start payments; agents do, under a mandate.
+	rec, out = shi.do(http.MethodPost, "/v1/intents", pay)
+	if rec.Code != http.StatusForbidden || out["error"] != "wrong_principal" {
+		t.Fatalf("user paying directly: %d %v", rec.Code, out)
+	}
+
+	pay["mandate_id"], pay["idempotency_key"] = "man_unknown1", "order-43"
+	rec, out = agent.do(http.MethodPost, "/v1/intents", pay)
+	if rec.Code != http.StatusUnprocessableEntity || out["error"] != "mandate_not_found" {
+		t.Fatalf("unknown mandate: %d %v", rec.Code, out)
 	}
 }

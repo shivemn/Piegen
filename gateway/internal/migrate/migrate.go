@@ -1,6 +1,6 @@
-// Package store talks to Postgres through database/sql, so it works with
-// any driver; the gateway registers pgx's database/sql driver in main.
-package store
+// Package migrate applies the goose-format SQL migrations embedded in the
+// gateway (see ADR 6), one transaction per file, under an advisory lock.
+package migrate
 
 import (
 	"bufio"

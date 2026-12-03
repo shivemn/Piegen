@@ -1,3 +1,5 @@
+// Package store talks to Postgres through database/sql, so it works with
+// any driver; the gateway registers pgx's database/sql driver in main.
 package store
 
 import (

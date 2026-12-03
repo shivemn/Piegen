@@ -11,7 +11,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/shivemn/piegen/gateway/db"
-	"github.com/shivemn/piegen/gateway/internal/store"
+	"github.com/shivemn/piegen/gateway/internal/migrate"
 )
 
 // The real outbox table: enqueue in transactions, roll one back, drain the
@@ -28,14 +28,14 @@ func TestPGOutboxEndToEnd(t *testing.T) {
 	}
 	defer conn.Close()
 
-	ms, err := store.ParseMigrations(db.Migrations, "migrations")
+	ms, err := migrate.ParseMigrations(db.Migrations, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Migrate(ctx, conn, ms); err != nil {
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Rollback(context.Background(), conn, ms, len(ms)) })
+	t.Cleanup(func() { _, _ = migrate.Rollback(context.Background(), conn, ms, len(ms)) })
 
 	for i := range 30 {
 		tx, err := conn.BeginTx(ctx, nil)

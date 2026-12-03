@@ -20,7 +20,9 @@ import (
 	"github.com/shivemn/piegen/gateway/db"
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
+	"github.com/shivemn/piegen/gateway/internal/migrate"
 )
 
 func openTestDB(t *testing.T) *sql.DB {
@@ -37,9 +39,9 @@ func openTestDB(t *testing.T) *sql.DB {
 	return conn
 }
 
-func migrations(t *testing.T) []Migration {
+func migrations(t *testing.T) []migrate.Migration {
 	t.Helper()
-	ms, err := ParseMigrations(db.Migrations, "migrations")
+	ms, err := migrate.ParseMigrations(db.Migrations, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,13 +52,13 @@ func TestMigrateUpDownUp(t *testing.T) {
 	ctx := context.Background()
 	conn, ms := openTestDB(t), migrations(t)
 
-	if _, err := Migrate(ctx, conn, ms); err != nil {
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
 		t.Fatalf("up: %v", err)
 	}
-	if again, err := Migrate(ctx, conn, ms); err != nil || len(again) != 0 {
+	if again, err := migrate.Migrate(ctx, conn, ms); err != nil || len(again) != 0 {
 		t.Fatalf("second up should do nothing: %v %v", again, err)
 	}
-	if _, err := Rollback(ctx, conn, ms, len(ms)); err != nil {
+	if _, err := migrate.Rollback(ctx, conn, ms, len(ms)); err != nil {
 		t.Fatalf("down: %v", err)
 	}
 	var tables int
@@ -66,7 +68,7 @@ func TestMigrateUpDownUp(t *testing.T) {
 	if tables != 0 {
 		t.Fatalf("%d tables left after rolling back", tables)
 	}
-	if _, err := Migrate(ctx, conn, ms); err != nil {
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
 		t.Fatalf("up after down: %v", err)
 	}
 }
@@ -75,10 +77,10 @@ func TestMigrateUpDownUp(t *testing.T) {
 func TestAppendLedgerConcurrently(t *testing.T) {
 	ctx := context.Background()
 	conn, ms := openTestDB(t), migrations(t)
-	if _, err := Migrate(ctx, conn, ms); err != nil {
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
+	t.Cleanup(func() { _, _ = migrate.Rollback(context.Background(), conn, ms, len(ms)) })
 
 	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
 	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
@@ -139,10 +141,10 @@ func mustExec(t *testing.T, conn *sql.DB, q string) {
 func TestKeysLookup(t *testing.T) {
 	ctx := context.Background()
 	conn, ms := openTestDB(t), migrations(t)
-	if _, err := Migrate(ctx, conn, ms); err != nil {
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
+	t.Cleanup(func() { _, _ = migrate.Rollback(context.Background(), conn, ms, len(ms)) })
 
 	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
 	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
@@ -166,10 +168,10 @@ func TestKeysLookup(t *testing.T) {
 func TestMandatesStore(t *testing.T) {
 	ctx := context.Background()
 	conn, ms := openTestDB(t), migrations(t)
-	if _, err := Migrate(ctx, conn, ms); err != nil {
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
+	t.Cleanup(func() { _, _ = migrate.Rollback(context.Background(), conn, ms, len(ms)) })
 	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
 	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
 
@@ -215,5 +217,56 @@ func TestMandatesStore(t *testing.T) {
 	}
 	if _, err := st.Latest(ctx, "man_nope00"); err != mandates.ErrNotFound {
 		t.Fatalf("missing: %v", err)
+	}
+}
+
+// Task 15 against the real unique constraint: 50 parallel retries, one payment, one event.
+func TestIntentsIdempotentUnderConcurrency(t *testing.T) {
+	ctx := context.Background()
+	conn, ms := openTestDB(t), migrations(t)
+	if _, err := migrate.Migrate(ctx, conn, ms); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = migrate.Rollback(context.Background(), conn, ms, len(ms)) })
+	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
+	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
+	mustExec(t, conn, `INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
+		approval_threshold_paise, allowed_payees, valid_from, valid_until, signature)
+		VALUES ('man_1', 1, 'usr_1', 'agt_1', 'groceries', 200000, 80000, 50000, '{dairy@ybl}',
+		now(), now() + interval '7 days', decode(repeat('33', 64), 'hex'))`)
+
+	svc := &intents.Service{Store: Intents{DB: conn}}
+	req := intents.Request{MandateID: "man_1", PayeeVPA: "dairy@ybl", Category: "groceries", AmountPaise: 12000, Purpose: "milk", IdempotencyKey: "retry-me"}
+
+	var wg sync.WaitGroup
+	ids := make(chan string, 50)
+	for range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec, _, err := svc.Create(ctx, "agt_1", req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			ids <- rec.ID
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	unique := map[string]bool{}
+	for id := range ids {
+		unique[id] = true
+	}
+	var rows, events int
+	_ = conn.QueryRowContext(ctx, `SELECT count(*) FROM payment_intents`).Scan(&rows)
+	_ = conn.QueryRowContext(ctx, `SELECT count(*) FROM outbox WHERE topic = 'piegen.intent.received'`).Scan(&events)
+	if len(unique) != 1 || rows != 1 || events != 1 {
+		t.Fatalf("%d ids, %d rows, %d events; want 1 each", len(unique), rows, events)
+	}
+
+	req.AmountPaise = 99000
+	if _, _, err := svc.Create(ctx, "agt_1", req); err != intents.ErrKeyReused {
+		t.Fatalf("reused key: %v", err)
 	}
 }

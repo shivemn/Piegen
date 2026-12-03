@@ -23,7 +23,9 @@ import (
 	"github.com/shivemn/piegen/gateway/db"
 	"github.com/shivemn/piegen/gateway/internal/api"
 	"github.com/shivemn/piegen/gateway/internal/auth"
+	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
+	"github.com/shivemn/piegen/gateway/internal/migrate"
 	"github.com/shivemn/piegen/gateway/internal/server"
 	"github.com/shivemn/piegen/gateway/internal/store"
 )
@@ -56,11 +58,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		defer conn.Close()
 
 		if os.Getenv("PIEGEN_MIGRATE") != "false" {
-			ms, err := store.ParseMigrations(db.Migrations, "migrations")
+			ms, err := migrate.ParseMigrations(db.Migrations, "migrations")
 			if err != nil {
 				return err
 			}
-			applied, err := store.Migrate(ctx, conn, ms)
+			applied, err := migrate.Migrate(ctx, conn, ms)
 			if err != nil {
 				return err
 			}
@@ -71,6 +73,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			// In-memory nonces are right for one instance; Redis replaces them in task 16.
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: &auth.MemoryNonces{}},
 			Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
+			Intents:  &intents.Service{Store: store.Intents{DB: conn}},
 		})
 	} else {
 		log.Warn("PIEGEN_DATABASE_URL is not set: serving /healthz only")

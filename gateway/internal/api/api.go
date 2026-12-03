@@ -10,6 +10,7 @@ import (
 
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 )
 
@@ -17,6 +18,7 @@ import (
 type Deps struct {
 	Verifier *auth.Verifier
 	Mandates *mandates.Service
+	Intents  *intents.Service
 }
 
 // Handler returns the /v1 routes. Every route requires a signed request.
@@ -26,9 +28,44 @@ type Deps struct {
 //	GET  /v1/mandates/{id}            user  latest version
 //	POST /v1/mandates/{id}/versions   user  replace with a new signed version
 //	POST /v1/mandates/{id}/revoke     user  end the active version
+//	POST /v1/intents                  agent start a payment (201, or 200 for a retry)
+//	GET  /v1/intents/{id}             agent a payment's state
 func Handler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	user := func(h http.HandlerFunc) http.Handler { return d.Verifier.Require(auth.KindUser, h) }
+	agent := func(h http.HandlerFunc) http.Handler { return d.Verifier.Require(auth.KindAgent, h) }
+
+	mux.Handle("POST /v1/intents", agent(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := auth.FromContext(r.Context())
+		var req intents.Request
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, errBody("bad_request", "body is not a valid payment request"))
+			return
+		}
+		rec, created, err := d.Intents.Create(r.Context(), p.ID, req)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		status := http.StatusCreated
+		if !created {
+			status = http.StatusOK
+			w.Header().Set("Idempotent-Replay", "true")
+		}
+		writeJSON(w, status, intentToJSON(rec))
+	}))
+
+	mux.Handle("GET /v1/intents/{id}", agent(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := auth.FromContext(r.Context())
+		rec, err := d.Intents.Get(r.Context(), p.ID, r.PathValue("id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, intentToJSON(rec))
+	}))
 
 	mux.Handle("POST /v1/mandates/preview", user(func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.FromContext(r.Context())
@@ -146,9 +183,40 @@ func decodeMandate(w http.ResponseWriter, r *http.Request) (domain.Mandate, bool
 	}, true
 }
 
+// IntentJSON is the wire form of a payment intent.
+type IntentJSON struct {
+	ID             string    `json:"id"`
+	State          string    `json:"state"`
+	MandateID      string    `json:"mandate_id"`
+	MandateVersion int       `json:"mandate_version"`
+	PayeeVPA       string    `json:"payee_vpa"`
+	Category       string    `json:"category"`
+	AmountPaise    int64     `json:"amount_paise"`
+	Purpose        string    `json:"purpose"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+func intentToJSON(r intents.Record) IntentJSON {
+	return IntentJSON{
+		ID: r.ID, State: string(r.State), MandateID: r.MandateID, MandateVersion: r.MandateVersion,
+		PayeeVPA: r.PayeeVPA, Category: r.Category, AmountPaise: int64(r.Amount), Purpose: r.Purpose,
+		IdempotencyKey: r.IdempotencyKey, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+	}
+}
+
 // writeErr maps service errors to HTTP answers with stable codes.
 func writeErr(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, domain.ErrInvalidIntent):
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("invalid_intent", err.Error()))
+	case errors.Is(err, intents.ErrKeyReused):
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("idempotency_key_reused", err.Error()))
+	case errors.Is(err, intents.ErrMandateNotFound):
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("mandate_not_found", err.Error()))
+	case errors.Is(err, intents.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, errBody("not_found", "no such payment"))
 	case errors.Is(err, domain.ErrInvalidMandate):
 		writeJSON(w, http.StatusUnprocessableEntity, errBody("invalid_mandate", err.Error()))
 	case errors.Is(err, mandates.ErrBadSignature):
