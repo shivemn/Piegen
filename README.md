@@ -78,7 +78,7 @@ docs/           design, ADRs, diagrams
 | --- | --- | --- | --- |
 | 0 | Groundwork | 1-4 | done |
 | A | Database, ledger, outbox | 5-7 | done |
-| B | UPI simulator | 8-12 | 8-10 done |
+| B | UPI simulator | 8-12 | 8-11 done |
 | C | Gateway core | 13-22 | |
 | D | Risk scoring | 23-27 | |
 | E | Approvals and undo | 28-32 | |

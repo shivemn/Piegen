@@ -63,6 +63,7 @@ type Txn struct {
 	ClientRef     string    `json:"client_ref"`
 	PayerVPA      string    `json:"payer_vpa"`
 	PayeeVPA      string    `json:"payee_vpa"`
+	MandateID     string    `json:"mandate_id,omitempty"` // set when paid from a Reserve Pay block
 	AmountPaise   int64     `json:"amount_paise"`
 	Note          string    `json:"note,omitempty"`
 	Status        Status    `json:"status"`
@@ -99,6 +100,7 @@ type PayRequest struct {
 	ClientRef   string `json:"client_ref"`
 	PayerVPA    string `json:"payer_vpa"`
 	PayeeVPA    string `json:"payee_vpa"`
+	MandateID   string `json:"mandate_id,omitempty"` // pay from this Reserve Pay block
 	AmountPaise int64  `json:"amount_paise"`
 	Note        string `json:"note"`
 }
@@ -118,16 +120,18 @@ type Options struct {
 
 // Sim is safe for concurrent use.
 type Sim struct {
-	mu       sync.Mutex
-	opts     Options
-	payees   map[string]Payee
-	balances map[string]int64         // payer VPA -> paise
-	txns     map[string]*Txn          // id -> txn
-	refunds  map[string]*Refund       // id -> refund
-	rfdByRef map[[2]string]string     // (txn id, client_ref) -> refund id
-	byRef    map[[2]string]string     // (payer, client_ref) -> id
-	settled  map[string]chan struct{} // id -> closed when settled
-	timers   map[string]*time.Timer
+	mu         sync.Mutex
+	opts       Options
+	payees     map[string]Payee
+	balances   map[string]int64         // payer VPA -> paise
+	txns       map[string]*Txn          // id -> txn
+	refunds    map[string]*Refund       // id -> refund
+	rfdByRef   map[[2]string]string     // (txn id, client_ref) -> refund id
+	blocks     map[string]*Block        // Reserve Pay mandates
+	blockByRef map[[2]string]string     // (payer, client_ref) -> mandate id
+	byRef      map[[2]string]string     // (payer, client_ref) -> id
+	settled    map[string]chan struct{} // id -> closed when settled
+	timers     map[string]*time.Timer
 }
 
 // New returns an empty simulator.
@@ -136,15 +140,17 @@ func New(opts Options) *Sim {
 		opts.Now = time.Now
 	}
 	return &Sim{
-		opts:     opts,
-		payees:   map[string]Payee{},
-		balances: map[string]int64{},
-		txns:     map[string]*Txn{},
-		refunds:  map[string]*Refund{},
-		rfdByRef: map[[2]string]string{},
-		byRef:    map[[2]string]string{},
-		settled:  map[string]chan struct{}{},
-		timers:   map[string]*time.Timer{},
+		opts:       opts,
+		payees:     map[string]Payee{},
+		balances:   map[string]int64{},
+		txns:       map[string]*Txn{},
+		refunds:    map[string]*Refund{},
+		rfdByRef:   map[[2]string]string{},
+		blocks:     map[string]*Block{},
+		blockByRef: map[[2]string]string{},
+		byRef:      map[[2]string]string{},
+		settled:    map[string]chan struct{}{},
+		timers:     map[string]*time.Timer{},
 	}
 }
 
@@ -217,10 +223,15 @@ func (s *Sim) Pay(r PayRequest) (txn Txn, created bool, err error) {
 	if _, ok := s.payees[r.PayeeVPA]; !ok {
 		return Txn{}, false, &Error{CodeUnknownPayee, r.PayeeVPA + " is not a registered payee"}
 	}
+	if r.MandateID != "" {
+		if err := s.reserveDebit(r.MandateID, r.PayerVPA, r.PayeeVPA, r.AmountPaise); err != nil {
+			return Txn{}, false, err
+		}
+	}
 
 	now := s.opts.Now()
 	t := &Txn{
-		ID: newID("txn"), ClientRef: r.ClientRef, PayerVPA: r.PayerVPA, PayeeVPA: r.PayeeVPA,
+		ID: newID("txn"), ClientRef: r.ClientRef, PayerVPA: r.PayerVPA, PayeeVPA: r.PayeeVPA, MandateID: r.MandateID,
 		AmountPaise: r.AmountPaise, Note: r.Note, Status: StatusPending, CreatedAt: now, UpdatedAt: now,
 	}
 	s.txns[t.ID] = t
@@ -370,9 +381,14 @@ func (s *Sim) settle(id string) {
 		s.mu.Unlock()
 		return
 	}
-	if s.balances[t.PayerVPA] < t.AmountPaise {
+	switch {
+	case t.MandateID != "":
+		// The money was set aside when the block was created, so this cannot bounce.
+		s.settleDebit(t.MandateID, t.AmountPaise)
+		t.Status, t.BankReference = StatusSuccess, newRRN()
+	case s.balances[t.PayerVPA] < t.AmountPaise:
 		t.Status, t.FailureCode = StatusFailure, CodeInsufficientFunds
-	} else {
+	default:
 		s.balances[t.PayerVPA] -= t.AmountPaise
 		t.Status, t.BankReference = StatusSuccess, newRRN()
 	}

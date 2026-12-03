@@ -15,6 +15,9 @@ const maxBody = 64 << 10
 //	GET  /txn/{id}       a payment's current state
 //	POST /refund         refund all or part of a successful payment (202, or 200 for a repeat)
 //	GET  /refund/{id}    a refund's current state
+//	POST /mandates       block funds for Reserve Pay (201, or 200 for a repeat)
+//	GET  /mandates/{id}  a block's balance and status
+//	POST /mandates/{id}/revoke  end a block and release what is left
 //	GET  /payees         registered payees
 //	GET  /healthz        health check
 func (s *Sim) Handler() http.Handler {
@@ -44,6 +47,37 @@ func (s *Sim) Handler() http.Handler {
 		}
 		rf, created, err := s.Refund(req)
 		writeResult(w, rf, created, err)
+	})
+
+	mux.HandleFunc("POST /mandates", func(w http.ResponseWriter, r *http.Request) {
+		var req MandateRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		b, created, err := s.CreateMandate(req)
+		if err == nil && created {
+			writeJSON(w, http.StatusCreated, b) // blocking is immediate, not asynchronous
+			return
+		}
+		writeResult(w, b, false, err)
+	})
+
+	mux.HandleFunc("GET /mandates/{id}", func(w http.ResponseWriter, r *http.Request) {
+		b, ok := s.Mandate(r.PathValue("id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, &Error{"NOT_FOUND", "no such mandate"})
+			return
+		}
+		writeJSON(w, http.StatusOK, b)
+	})
+
+	mux.HandleFunc("POST /mandates/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		b, err := s.RevokeMandate(r.PathValue("id"))
+		if e, ok := AsError(err); ok && e.Code == CodeMandateNotFound {
+			writeJSON(w, http.StatusNotFound, e)
+			return
+		}
+		writeResult(w, b, false, err)
 	})
 
 	mux.HandleFunc("GET /refund/{id}", func(w http.ResponseWriter, r *http.Request) {
