@@ -287,7 +287,7 @@ piegen/
     db/tests/         SQL tests for the schema, ledger and outbox
   railsim/            Go: UPI simulator + fake merchant pages
   learn/warmup/       Go: practice service from task 1 (not product code)
-  policy/             Rego rules + opa tests
+  gateway/policy/     Rego rules + their tests (embedded in the gateway binary)
   ml/                 Python: synthetic data generator, training, export
   mcp-server/         TypeScript: MCP tools, request signing
   agent/              TypeScript: LangGraph.js demo shopping agent
@@ -346,7 +346,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **14. Mandates** (MVP): create, user signature, revoke, versioning. Done when an edited mandate fails verification.
 - [x] **15. Intent API with idempotency** (MVP): `POST /v1/intents`; same key returns the first response. Done when 50 parallel retries create one payment.
 - [ ] **16. Budget and rate scripts** (MVP): one Redis Lua script for idempotency, rate limit and hold; scripts for settle and release. Done when unit tests cover cap edges.
-- [ ] **17. Embedded policy** (MVP): OPA as a Go library, starter Rego rules, `opa test` in CI, policy version stored on each decision. Done when each rule has an allow and a deny test.
+- [x] **17. Embedded policy** (MVP): OPA as a Go library, starter Rego rules, `opa test` in CI, policy version stored on each decision. Done when each rule has an allow and a deny test.
 - [ ] **18. Decision pipeline** (MVP): auth, idempotency, policy, budget, risk, verdict, with reason codes and timing spans. Done when the pipeline returns correct verdicts for a 30-case table test.
 - [ ] **19. Rail client** (MVP): a Rail interface with the simulator as its first implementation; submit, webhook handler, settle and fail transitions. Done when a payment goes from received to settled end to end.
 - [ ] **20. Reconciler**: resolves pending-check payments, repairs Redis drift from Postgres, expires holds. Done when a deleted Redis key is rebuilt correctly.

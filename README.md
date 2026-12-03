@@ -61,7 +61,7 @@ The `Makefile` wraps these (`make test`, `make up`, `make help`). On Windows, ru
 gateway/        Go: API, decision pipeline, domain model
 railsim/        Go: UPI simulator
 learn/warmup/   Go: practice service (not product code)
-policy/         Rego rules
+gateway/policy/ Rego rules (embedded in the gateway)
 ml/             risk model training
 mcp-server/     TypeScript MCP server
 agent/          demo shopping agent
@@ -79,7 +79,7 @@ docs/           design, ADRs, diagrams
 | 0 | Groundwork | 1-4 | done |
 | A | Database, ledger, outbox | 5-7 | done |
 | B | UPI simulator | 8-12 | done |
-| C | Gateway core | 13-22 | 13-14 done |
+| C | Gateway core | 13-22 | 13-15, 17 done |
 | D | Risk scoring | 23-27 | |
 | E | Approvals and undo | 28-32 | |
 | F | MCP server, demo agent, red team | 33-38 | |
