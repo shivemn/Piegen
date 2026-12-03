@@ -137,6 +137,8 @@ func (r *recorder) TxnSettled(t Txn) {
 	r.txns = append(r.txns, t)
 }
 
+func (r *recorder) RefundSettled(Refund) {}
+
 func TestNotifierHearsEverySettlement(t *testing.T) {
 	rec := &recorder{}
 	s := newTestSim(t, rec)

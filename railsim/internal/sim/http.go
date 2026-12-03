@@ -13,6 +13,8 @@ const maxBody = 64 << 10
 //
 //	POST /pay            start a payment (202, or 200 for a repeat of the same client_ref)
 //	GET  /txn/{id}       a payment's current state
+//	POST /refund         refund all or part of a successful payment (202, or 200 for a repeat)
+//	GET  /refund/{id}    a refund's current state
 //	GET  /payees         registered payees
 //	GET  /healthz        health check
 func (s *Sim) Handler() http.Handler {
@@ -27,32 +29,30 @@ func (s *Sim) Handler() http.Handler {
 	})
 
 	mux.HandleFunc("POST /pay", func(w http.ResponseWriter, r *http.Request) {
-		if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, &Error{"BAD_REQUEST", "Content-Type must be application/json"})
-			return
-		}
 		var req PayRequest
-		dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, &Error{"BAD_REQUEST", "body is not a valid payment request"})
+		if !decodeJSON(w, r, &req) {
 			return
 		}
-
 		txn, created, err := s.Pay(req)
-		if e, ok := AsError(err); ok {
-			writeJSON(w, http.StatusUnprocessableEntity, e)
+		writeResult(w, txn, created, err)
+	})
+
+	mux.HandleFunc("POST /refund", func(w http.ResponseWriter, r *http.Request) {
+		var req RefundRequest
+		if !decodeJSON(w, r, &req) {
 			return
 		}
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, &Error{"INTERNAL", "unexpected error"})
+		rf, created, err := s.Refund(req)
+		writeResult(w, rf, created, err)
+	})
+
+	mux.HandleFunc("GET /refund/{id}", func(w http.ResponseWriter, r *http.Request) {
+		rf, ok := s.RefundByID(r.PathValue("id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, &Error{"NOT_FOUND", "no such refund"})
 			return
 		}
-		status := http.StatusOK
-		if created {
-			status = http.StatusAccepted
-		}
-		writeJSON(w, status, txn)
+		writeJSON(w, http.StatusOK, rf)
 	})
 
 	mux.HandleFunc("GET /txn/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +65,38 @@ func (s *Sim) Handler() http.Handler {
 	})
 
 	return mux
+}
+
+// decodeJSON reads a strict JSON body into v, or writes the error and returns false.
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		writeJSON(w, http.StatusUnsupportedMediaType, &Error{"BAD_REQUEST", "Content-Type must be application/json"})
+		return false
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeJSON(w, http.StatusBadRequest, &Error{"BAD_REQUEST", "body is not a valid request"})
+		return false
+	}
+	return true
+}
+
+// writeResult answers 202 for a new object, 200 for a repeat, 422 for a refusal.
+func writeResult(w http.ResponseWriter, v any, created bool, err error) {
+	if e, ok := AsError(err); ok {
+		writeJSON(w, http.StatusUnprocessableEntity, e)
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, &Error{"INTERNAL", "unexpected error"})
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, v)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

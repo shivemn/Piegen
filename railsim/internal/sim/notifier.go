@@ -13,12 +13,13 @@ import (
 	"github.com/shivemn/piegen/railsim/webhook"
 )
 
-// Event is the body of every webhook call.
+// Event is the body of every webhook call. Data holds a Txn for payment.*
+// events and a Refund for refund.* events.
 type Event struct {
-	ID        string    `json:"id"`
-	Type      string    `json:"type"` // payment.succeeded | payment.failed
-	CreatedAt time.Time `json:"created_at"`
-	Data      Txn       `json:"data"`
+	ID        string          `json:"id"`
+	Type      string          `json:"type"` // payment.succeeded | payment.failed | refund.succeeded
+	CreatedAt time.Time       `json:"created_at"`
+	Data      json.RawMessage `json:"data"`
 }
 
 // WebhookSender posts signed events to one URL, retrying with backoff.
@@ -43,7 +44,21 @@ func (w *WebhookSender) TxnSettled(t Txn) {
 	if t.Status == StatusFailure {
 		typ = "payment.failed"
 	}
-	ev := Event{ID: newID("evt"), Type: typ, CreatedAt: t.UpdatedAt, Data: t}
+	w.queue(typ, t.UpdatedAt, t)
+}
+
+// RefundSettled sends a refund.succeeded event in the background.
+func (w *WebhookSender) RefundSettled(r Refund) {
+	w.queue("refund.succeeded", r.UpdatedAt, r)
+}
+
+func (w *WebhookSender) queue(typ string, at time.Time, data any) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		w.log().Error("webhook: cannot encode event data", "type", typ, "err", err)
+		return
+	}
+	ev := Event{ID: newID("evt"), Type: typ, CreatedAt: at, Data: raw}
 
 	w.init()
 	w.wg.Add(1)

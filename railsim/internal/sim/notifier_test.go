@@ -72,7 +72,11 @@ func TestSettledPaymentsArriveAsSignedWebhooks(t *testing.T) {
 
 	types := map[string]string{}
 	for _, ev := range rc.events() {
-		types[ev.Data.ID] = ev.Type
+		var txn Txn
+		if err := json.Unmarshal(ev.Data, &txn); err != nil {
+			t.Fatal(err)
+		}
+		types[txn.ID] = ev.Type
 	}
 	if types[ok.ID] != "payment.succeeded" || types[bad.ID] != "payment.failed" {
 		t.Fatalf("events = %v", types)

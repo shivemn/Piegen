@@ -35,6 +35,9 @@ const (
 	CodeLimitExceeded     = "LIMIT_EXCEEDED"
 	CodeInsufficientFunds = "INSUFFICIENT_FUNDS"
 	CodeMissingRef        = "MISSING_CLIENT_REF"
+	CodeTxnNotFound       = "TXN_NOT_FOUND"
+	CodeTxnNotSettled     = "TXN_NOT_SETTLED"
+	CodeRefundTooLarge    = "REFUND_EXCEEDS_PAYMENT"
 )
 
 // Error is a request the simulator refuses before creating a transaction.
@@ -65,8 +68,30 @@ type Txn struct {
 	Status        Status    `json:"status"`
 	FailureCode   string    `json:"failure_code,omitempty"`
 	BankReference string    `json:"bank_reference,omitempty"` // like a UPI RRN, set on success
+	RefundedPaise int64     `json:"refunded_paise"`           // sum of successful refunds
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// Refund returns some or all of a successful payment to the payer.
+type Refund struct {
+	ID            string    `json:"id"`
+	ClientRef     string    `json:"client_ref"`
+	TxnID         string    `json:"txn_id"`
+	AmountPaise   int64     `json:"amount_paise"`
+	Reason        string    `json:"reason,omitempty"`
+	Status        Status    `json:"status"`
+	BankReference string    `json:"bank_reference,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// RefundRequest is what a client sends to refund a payment.
+type RefundRequest struct {
+	ClientRef   string `json:"client_ref"`
+	TxnID       string `json:"txn_id"`
+	AmountPaise int64  `json:"amount_paise"`
+	Reason      string `json:"reason"`
 }
 
 // PayRequest is what a client sends to start a payment.
@@ -78,9 +103,10 @@ type PayRequest struct {
 	Note        string `json:"note"`
 }
 
-// Notifier is told about every settled transaction (the webhook sender).
+// Notifier is told about every settled payment and refund (the webhook sender).
 type Notifier interface {
 	TxnSettled(Txn)
+	RefundSettled(Refund)
 }
 
 // Options configure a Sim.
@@ -97,6 +123,8 @@ type Sim struct {
 	payees   map[string]Payee
 	balances map[string]int64         // payer VPA -> paise
 	txns     map[string]*Txn          // id -> txn
+	refunds  map[string]*Refund       // id -> refund
+	rfdByRef map[[2]string]string     // (txn id, client_ref) -> refund id
 	byRef    map[[2]string]string     // (payer, client_ref) -> id
 	settled  map[string]chan struct{} // id -> closed when settled
 	timers   map[string]*time.Timer
@@ -112,6 +140,8 @@ func New(opts Options) *Sim {
 		payees:   map[string]Payee{},
 		balances: map[string]int64{},
 		txns:     map[string]*Txn{},
+		refunds:  map[string]*Refund{},
+		rfdByRef: map[[2]string]string{},
 		byRef:    map[[2]string]string{},
 		settled:  map[string]chan struct{}{},
 		timers:   map[string]*time.Timer{},
@@ -215,18 +245,121 @@ func (s *Sim) Txn(id string) (Txn, bool) {
 
 // WaitSettled blocks until the transaction leaves PENDING or the timeout passes.
 func (s *Sim) WaitSettled(id string, timeout time.Duration) (Txn, bool) {
+	if !s.waitDone(id, timeout) {
+		return Txn{}, false
+	}
+	return s.Txn(id)
+}
+
+// WaitRefund blocks until the refund leaves PENDING or the timeout passes.
+func (s *Sim) WaitRefund(id string, timeout time.Duration) (Refund, bool) {
+	if !s.waitDone(id, timeout) {
+		return Refund{}, false
+	}
+	return s.RefundByID(id)
+}
+
+func (s *Sim) waitDone(id string, timeout time.Duration) bool {
 	s.mu.Lock()
 	ch, ok := s.settled[id]
 	s.mu.Unlock()
 	if !ok {
-		return Txn{}, false
+		return false
 	}
 	select {
 	case <-ch:
-		return s.Txn(id)
+		return true
 	case <-time.After(timeout):
-		return Txn{}, false
+		return false
 	}
+}
+
+// Refund starts a refund of a successful payment. Several partial refunds are
+// allowed, but together (pending ones included) they never exceed the
+// payment. The same (txn, client_ref) always returns the first refund.
+func (s *Sim) Refund(r RefundRequest) (rf Refund, created bool, err error) {
+	switch {
+	case r.ClientRef == "" || len(r.ClientRef) > 128:
+		return Refund{}, false, &Error{CodeMissingRef, "client_ref must be 1-128 characters"}
+	case r.AmountPaise <= 0:
+		return Refund{}, false, &Error{CodeInvalidAmount, "refund amount must be positive"}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if id, ok := s.rfdByRef[[2]string{r.TxnID, r.ClientRef}]; ok {
+		return *s.refunds[id], false, nil
+	}
+	t, ok := s.txns[r.TxnID]
+	if !ok {
+		return Refund{}, false, &Error{CodeTxnNotFound, "no such transaction"}
+	}
+	if t.Status != StatusSuccess {
+		return Refund{}, false, &Error{CodeTxnNotSettled, "only a successful payment can be refunded; this one is " + string(t.Status)}
+	}
+	if left := t.AmountPaise - s.committedRefunds(t.ID); r.AmountPaise > left {
+		return Refund{}, false, &Error{CodeRefundTooLarge, fmt.Sprintf("only %d paise can still be refunded", left)}
+	}
+
+	now := s.opts.Now()
+	rf = Refund{ID: newID("rfd"), ClientRef: r.ClientRef, TxnID: t.ID, AmountPaise: r.AmountPaise,
+		Reason: r.Reason, Status: StatusPending, CreatedAt: now, UpdatedAt: now}
+	s.refunds[rf.ID] = &rf
+	s.rfdByRef[[2]string{r.TxnID, r.ClientRef}] = rf.ID
+	s.settled[rf.ID] = make(chan struct{})
+
+	id := rf.ID
+	s.timers[id] = time.AfterFunc(s.opts.SettleDelay, func() { s.settleRefund(id) })
+	return rf, true, nil
+}
+
+// committedRefunds is the amount already refunded or being refunded. Caller holds s.mu.
+func (s *Sim) committedRefunds(txnID string) int64 {
+	var sum int64
+	for _, rf := range s.refunds {
+		if rf.TxnID == txnID && rf.Status != StatusFailure {
+			sum += rf.AmountPaise
+		}
+	}
+	return sum
+}
+
+// RefundByID returns a refund.
+func (s *Sim) RefundByID(id string) (Refund, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rf, ok := s.refunds[id]
+	if !ok {
+		return Refund{}, false
+	}
+	return *rf, true
+}
+
+// settleRefund credits the payer back, then notifies.
+func (s *Sim) settleRefund(id string) {
+	s.mu.Lock()
+	rf := s.refunds[id]
+	if rf == nil || rf.Status != StatusPending {
+		s.mu.Unlock()
+		return
+	}
+	t := s.txns[rf.TxnID]
+	s.balances[t.PayerVPA] += rf.AmountPaise
+	t.RefundedPaise += rf.AmountPaise
+	rf.Status, rf.BankReference = StatusSuccess, newRRN()
+	rf.UpdatedAt = s.opts.Now()
+	t.UpdatedAt = rf.UpdatedAt
+	snapshot := *rf
+	done := s.settled[id]
+	delete(s.timers, id)
+	n := s.opts.Notifier
+	s.mu.Unlock()
+
+	if n != nil {
+		n.RefundSettled(snapshot) // queued before the refund is announced, as in settle
+	}
+	close(done)
 }
 
 // settle debits the payer and finishes the payment, then notifies.
