@@ -105,10 +105,12 @@ type PayRequest struct {
 	Note        string `json:"note"`
 }
 
-// Notifier is told about every settled payment and refund (the webhook sender).
+// Notifier is told about every settled payment and refund (the webhook
+// sender). copies is how many times to deliver the same event: 2 when the
+// payee has the duplicate-webhook fault on.
 type Notifier interface {
-	TxnSettled(Txn)
-	RefundSettled(Refund)
+	TxnSettled(t Txn, copies int)
+	RefundSettled(r Refund, copies int)
 }
 
 // Options configure a Sim.
@@ -116,6 +118,7 @@ type Options struct {
 	SettleDelay time.Duration    // how long a payment stays PENDING
 	Now         func() time.Time // clock; defaults to time.Now
 	Notifier    Notifier         // may be nil
+	AdminToken  string           // enables /admin/faults when set; callers send "Authorization: Bearer <token>"
 }
 
 // Sim is safe for concurrent use.
@@ -129,6 +132,7 @@ type Sim struct {
 	rfdByRef   map[[2]string]string     // (txn id, client_ref) -> refund id
 	blocks     map[string]*Block        // Reserve Pay mandates
 	blockByRef map[[2]string]string     // (payer, client_ref) -> mandate id
+	faults     map[string]Fault         // payee -> injected faults
 	byRef      map[[2]string]string     // (payer, client_ref) -> id
 	settled    map[string]chan struct{} // id -> closed when settled
 	timers     map[string]*time.Timer
@@ -148,6 +152,7 @@ func New(opts Options) *Sim {
 		rfdByRef:   map[[2]string]string{},
 		blocks:     map[string]*Block{},
 		blockByRef: map[[2]string]string{},
+		faults:     map[string]Fault{},
 		byRef:      map[[2]string]string{},
 		settled:    map[string]chan struct{}{},
 		timers:     map[string]*time.Timer{},
@@ -239,7 +244,8 @@ func (s *Sim) Pay(r PayRequest) (txn Txn, created bool, err error) {
 	s.settled[t.ID] = make(chan struct{})
 
 	id := t.ID
-	s.timers[id] = time.AfterFunc(s.opts.SettleDelay, func() { s.settle(id) })
+	delay := s.opts.SettleDelay + s.faults[r.PayeeVPA].settleDelay()
+	s.timers[id] = time.AfterFunc(delay, func() { s.settle(id) })
 	return *t, true, nil
 }
 
@@ -356,6 +362,7 @@ func (s *Sim) settleRefund(id string) {
 		return
 	}
 	t := s.txns[rf.TxnID]
+	copies := s.faults[t.PayeeVPA].copies()
 	s.balances[t.PayerVPA] += rf.AmountPaise
 	t.RefundedPaise += rf.AmountPaise
 	rf.Status, rf.BankReference = StatusSuccess, newRRN()
@@ -368,7 +375,7 @@ func (s *Sim) settleRefund(id string) {
 	s.mu.Unlock()
 
 	if n != nil {
-		n.RefundSettled(snapshot) // queued before the refund is announced, as in settle
+		n.RefundSettled(snapshot, copies) // queued before the refund is announced, as in settle
 	}
 	close(done)
 }
@@ -381,7 +388,14 @@ func (s *Sim) settle(id string) {
 		s.mu.Unlock()
 		return
 	}
+	fault := s.faults[t.PayeeVPA]
 	switch {
+	case fault.FailWith != "":
+		// A late failure: nothing is debited, and a block gets its hold back.
+		if t.MandateID != "" {
+			s.releaseDebit(t.MandateID, t.AmountPaise)
+		}
+		t.Status, t.FailureCode = StatusFailure, fault.FailWith
 	case t.MandateID != "":
 		// The money was set aside when the block was created, so this cannot bounce.
 		s.settleDebit(t.MandateID, t.AmountPaise)
@@ -402,7 +416,7 @@ func (s *Sim) settle(id string) {
 	// Queue the webhook before announcing the settlement, so anyone who
 	// waits for the settlement and then shuts the sender down cannot miss it.
 	if n != nil {
-		n.TxnSettled(snapshot)
+		n.TxnSettled(snapshot, fault.copies())
 	}
 	close(done) // only reached once per txn: the status check above guards it
 }

@@ -338,7 +338,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **9. Signed webhooks** (MVP): async status changes, HMAC-signed callbacks with timestamps. Done when a tampered webhook is rejected by a test receiver.
 - [x] **10. Refunds** (MVP): `POST /refund`, full and partial. Done when a refund webhook arrives for a settled payment.
 - [x] **11. Reserve-Pay mandates**: block funds once, debit against the block. Done when debits beyond the block fail.
-- [ ] **12. Fault injection**: admin API for delay, timeout, duplicate webhook and late failure. Done when each fault can be switched on per payee.
+- [x] **12. Fault injection**: admin API for delay, timeout, duplicate webhook and late failure. Done when each fault can be switched on per payee.
 
 ### Phase C: Gateway core (10 tasks)
 

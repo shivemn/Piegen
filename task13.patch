@@ -1,0 +1,793 @@
+diff --git a/docs/design.md b/docs/design.md
+index be40315..64a42e4 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -342,7 +342,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
+ 
+ ### Phase C: Gateway core (10 tasks)
+ 
+-- [ ] **13. Agent identity** (MVP): Ed25519 key pairs, a written request-signing spec, verification middleware, nonce and timestamp replay checks. Done when replayed and tampered requests are rejected.
++- [x] **13. Agent identity** (MVP): Ed25519 key pairs, a written request-signing spec, verification middleware, nonce and timestamp replay checks. Done when replayed and tampered requests are rejected.
+ - [ ] **14. Mandates** (MVP): create, user signature, revoke, versioning. Done when an edited mandate fails verification.
+ - [ ] **15. Intent API with idempotency** (MVP): `POST /v1/intents`; same key returns the first response. Done when 50 parallel retries create one payment.
+ - [ ] **16. Budget and rate scripts** (MVP): one Redis Lua script for idempotency, rate limit and hold; scripts for settle and release. Done when unit tests cover cap edges.
+diff --git a/docs/request-signing.md b/docs/request-signing.md
+new file mode 100644
+index 0000000..770b6d1
+--- /dev/null
++++ b/docs/request-signing.md
+@@ -0,0 +1,60 @@
++# Request signing
++
++Every request that acts for an agent or a user is signed with that principal's Ed25519 key. The gateway stores only public keys; private keys stay with the agent (the MCP server) or in the user's browser.
++
++## Headers
++
++| Header | Value |
++| --- | --- |
++| `Piegen-Key-Id` | The signer's ID: `agt_...` for an agent, `usr_...` for a user |
++| `Piegen-Timestamp` | Unix time in seconds, as decimal digits |
++| `Piegen-Nonce` | 16 to 64 characters from `A-Z a-z 0-9 _ -`, never reused by the same signer |
++| `Piegen-Signature` | Base64 (standard, padded) of the 64-byte Ed25519 signature |
++
++## What is signed
++
++The signature covers this exact byte string, with `\n` (0x0A) between lines and no trailing newline:
++
++```
++PIEGEN-ED25519-V1
++<METHOD>
++<REQUEST-URI>
++<KEY-ID>
++<TIMESTAMP>
++<NONCE>
++<BODY-SHA256>
++```
++
++- `METHOD` is upper case: `POST`.
++- `REQUEST-URI` is the path plus the raw query, exactly as sent: `/v1/intents?dry_run=1`.
++- `BODY-SHA256` is the lowercase hex SHA-256 of the raw body bytes; for an empty body, the hash of zero bytes (`e3b0c442...b855`).
++
++Example for `POST /v1/intents` with body `{"amount_paise":45000}`:
++
++```
++PIEGEN-ED25519-V1
++POST
++/v1/intents
++agt_01
++1764756000
++n0nce-1234567890ab
++822caf6d761342ec7ffb9b75d92dfb44fc82341475e1227db0fa225a914ba5cb
++```
++
++## What the gateway checks, in order
++
++1. All four headers are present and well formed. Otherwise `401 missing_signature`.
++2. The timestamp is within 5 minutes of the gateway's clock, either way. Otherwise `401 stale_request`.
++3. The key ID belongs to a known agent or user. Otherwise `401 unknown_key`.
++4. A revoked agent is refused: `403 agent_revoked`. A suspended agent still passes here, and the payment pipeline denies it with a reason.
++5. The signature verifies against the stored public key. Otherwise `401 bad_signature`.
++6. The nonce has not been seen from this signer within the last 10 minutes. Otherwise `401 replayed_request`. Nonces are only recorded after the signature verifies, so nobody can burn a signer's nonces.
++7. The route accepts this kind of signer (agent routes refuse user keys and the other way round). Otherwise `403 wrong_principal`.
++
++Bodies over 64 KiB are refused with `413 body_too_large` before any of this.
++
++## Why this shape
++
++- Signing the method, URI and body hash means a captured signature cannot be moved to another endpoint or another payload.
++- The timestamp bounds how long a captured request is useful; the nonce makes it single-use inside that window.
++- Line-separated fields with a version tag on the first line leave room for a `V2` without ambiguity.
+diff --git a/gateway/cmd/piegen-keygen/main.go b/gateway/cmd/piegen-keygen/main.go
+new file mode 100644
+index 0000000..5871837
+--- /dev/null
++++ b/gateway/cmd/piegen-keygen/main.go
+@@ -0,0 +1,24 @@
++// Command piegen-keygen prints a new Ed25519 key pair for an agent or a user.
++//
++//	go run ./gateway/cmd/piegen-keygen
++//
++// The public key is registered with the gateway; the private key (a 32-byte
++// seed) goes into the MCP server's secret config and nowhere else.
++package main
++
++import (
++	"crypto/ed25519"
++	"encoding/base64"
++	"fmt"
++	"os"
++)
++
++func main() {
++	pub, priv, err := ed25519.GenerateKey(nil)
++	if err != nil {
++		fmt.Fprintln(os.Stderr, err)
++		os.Exit(1)
++	}
++	fmt.Println("public_key=" + base64.StdEncoding.EncodeToString(pub))
++	fmt.Println("private_seed=" + base64.StdEncoding.EncodeToString(priv.Seed()) + "  # keep secret")
++}
+diff --git a/gateway/internal/auth/auth.go b/gateway/internal/auth/auth.go
+new file mode 100644
+index 0000000..fbccfaf
+--- /dev/null
++++ b/gateway/internal/auth/auth.go
+@@ -0,0 +1,231 @@
++// Package auth verifies signed requests from agents and users.
++// The wire format is specified in docs/request-signing.md.
++package auth
++
++import (
++	"bytes"
++	"context"
++	"crypto/ed25519"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"regexp"
++	"strconv"
++	"strings"
++	"time"
++)
++
++// Header names and protocol constants.
++const (
++	HeaderKeyID     = "Piegen-Key-Id"
++	HeaderTimestamp = "Piegen-Timestamp"
++	HeaderNonce     = "Piegen-Nonce"
++	HeaderSignature = "Piegen-Signature"
++
++	Scheme      = "PIEGEN-ED25519-V1"
++	MaxBody     = 64 << 10
++	DefaultSkew = 5 * time.Minute
++)
++
++// Kind says who signed a request.
++type Kind string
++
++const (
++	KindAgent Kind = "agent"
++	KindUser  Kind = "user"
++)
++
++// KindOf derives the principal kind from an ID prefix.
++func KindOf(keyID string) (Kind, bool) {
++	switch {
++	case strings.HasPrefix(keyID, "agt_"):
++		return KindAgent, true
++	case strings.HasPrefix(keyID, "usr_"):
++		return KindUser, true
++	}
++	return "", false
++}
++
++// Principal is a verified signer.
++type Principal struct {
++	Kind      Kind
++	ID        string
++	UserID    string // the owner: the user's own ID, or the agent's user
++	PublicKey ed25519.PublicKey
++	Revoked   bool // agents only
++}
++
++// KeyStore finds a signer's public key. It returns ErrUnknownKey when none exists.
++type KeyStore interface {
++	LookupKey(ctx context.Context, keyID string) (Principal, error)
++}
++
++// NonceStore remembers nonces. Remember reports fresh=false when the
++// (keyID, nonce) pair was already seen within ttl.
++type NonceStore interface {
++	Remember(ctx context.Context, keyID, nonce string, ttl time.Duration) (fresh bool, err error)
++}
++
++// Error is a refusal with a stable code for the client.
++type Error struct {
++	Status int
++	Code   string
++	Msg    string
++}
++
++func (e *Error) Error() string { return e.Code + ": " + e.Msg }
++
++var (
++	ErrMissing      = &Error{http.StatusUnauthorized, "missing_signature", "Piegen-Key-Id, -Timestamp, -Nonce and -Signature are required and must be well formed"}
++	ErrStale        = &Error{http.StatusUnauthorized, "stale_request", "timestamp is outside the allowed window"}
++	ErrUnknownKey   = &Error{http.StatusUnauthorized, "unknown_key", "no such agent or user"}
++	ErrRevoked      = &Error{http.StatusForbidden, "agent_revoked", "this agent has been revoked"}
++	ErrBadSignature = &Error{http.StatusUnauthorized, "bad_signature", "signature does not match the request"}
++	ErrReplay       = &Error{http.StatusUnauthorized, "replayed_request", "this nonce was already used"}
++	ErrWrongKind    = &Error{http.StatusForbidden, "wrong_principal", "this route does not accept this kind of key"}
++	ErrBodyTooLarge = &Error{http.StatusRequestEntityTooLarge, "body_too_large", "body is over 64 KiB"}
++)
++
++var noncePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
++
++// StringToSign builds the exact bytes covered by the signature.
++func StringToSign(method, requestURI, keyID string, timestamp int64, nonce string, body []byte) []byte {
++	sum := sha256.Sum256(body)
++	return []byte(strings.Join([]string{
++		Scheme,
++		strings.ToUpper(method),
++		requestURI,
++		keyID,
++		strconv.FormatInt(timestamp, 10),
++		nonce,
++		hex.EncodeToString(sum[:]),
++	}, "\n"))
++}
++
++// SignRequest signs r in place for keyID. The body is read and restored.
++// The gateway's tests and Go clients use it; the MCP server implements the
++// same spec in TypeScript.
++func SignRequest(r *http.Request, keyID string, key ed25519.PrivateKey, at time.Time, nonce string) error {
++	var body []byte
++	if r.Body != nil {
++		var err error
++		if body, err = io.ReadAll(r.Body); err != nil {
++			return err
++		}
++		r.Body = io.NopCloser(bytes.NewReader(body))
++	}
++	ts := at.Unix()
++	sig := ed25519.Sign(key, StringToSign(r.Method, r.URL.RequestURI(), keyID, ts, nonce, body))
++	r.Header.Set(HeaderKeyID, keyID)
++	r.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
++	r.Header.Set(HeaderNonce, nonce)
++	r.Header.Set(HeaderSignature, base64.StdEncoding.EncodeToString(sig))
++	return nil
++}
++
++// Verifier checks signed requests.
++type Verifier struct {
++	Keys   KeyStore
++	Nonces NonceStore
++	Now    func() time.Time // defaults to time.Now
++	Skew   time.Duration    // defaults to DefaultSkew
++}
++
++// Verify checks r and returns the signer and the body it read.
++// The order of checks matches docs/request-signing.md.
++func (v *Verifier) Verify(r *http.Request) (Principal, []byte, error) {
++	now, skew := time.Now, v.Skew
++	if v.Now != nil {
++		now = v.Now
++	}
++	if skew <= 0 {
++		skew = DefaultSkew
++	}
++
++	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
++	if err != nil {
++		return Principal{}, nil, ErrMissing
++	}
++	if len(body) > MaxBody {
++		return Principal{}, nil, ErrBodyTooLarge
++	}
++
++	keyID := r.Header.Get(HeaderKeyID)
++	nonce := r.Header.Get(HeaderNonce)
++	ts, tsErr := strconv.ParseInt(r.Header.Get(HeaderTimestamp), 10, 64)
++	sig, sigErr := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSignature))
++	if _, ok := KindOf(keyID); !ok || tsErr != nil || sigErr != nil ||
++		len(sig) != ed25519.SignatureSize || !noncePattern.MatchString(nonce) {
++		return Principal{}, nil, ErrMissing
++	}
++
++	if d := now().Sub(time.Unix(ts, 0)); d > skew || d < -skew {
++		return Principal{}, nil, ErrStale
++	}
++
++	p, err := v.Keys.LookupKey(r.Context(), keyID)
++	if errors.Is(err, ErrUnknownKey) {
++		return Principal{}, nil, ErrUnknownKey
++	}
++	if err != nil {
++		return Principal{}, nil, err
++	}
++	if p.Revoked {
++		return Principal{}, nil, ErrRevoked
++	}
++	if len(p.PublicKey) != ed25519.PublicKeySize ||
++		!ed25519.Verify(p.PublicKey, StringToSign(r.Method, r.URL.RequestURI(), keyID, ts, nonce, body), sig) {
++		return Principal{}, nil, ErrBadSignature
++	}
++
++	// Only now, with a valid signature, is the nonce spent.
++	fresh, err := v.Nonces.Remember(r.Context(), keyID, nonce, 2*skew)
++	if err != nil {
++		return Principal{}, nil, err
++	}
++	if !fresh {
++		return Principal{}, nil, ErrReplay
++	}
++	return p, body, nil
++}
++
++type ctxKey struct{}
++
++// FromContext returns the verified signer stored by Require.
++func FromContext(ctx context.Context) (Principal, bool) {
++	p, ok := ctx.Value(ctxKey{}).(Principal)
++	return p, ok
++}
++
++// Require wraps next so it only runs for requests signed by the given kind.
++// next sees the original body and can read the signer with FromContext.
++func (v *Verifier) Require(kind Kind, next http.Handler) http.Handler {
++	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		p, body, err := v.Verify(r)
++		if err != nil {
++			var ae *Error
++			if !errors.As(err, &ae) {
++				ae = &Error{http.StatusServiceUnavailable, "auth_unavailable", "could not check the signature right now"}
++			}
++			WriteError(w, ae)
++			return
++		}
++		if p.Kind != kind {
++			WriteError(w, ErrWrongKind)
++			return
++		}
++		r.Body = io.NopCloser(bytes.NewReader(body))
++		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
++	})
++}
++
++// WriteError writes the standard JSON error body.
++func WriteError(w http.ResponseWriter, e *Error) {
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(e.Status)
++	_ = json.NewEncoder(w).Encode(map[string]string{"error": e.Code, "message": e.Msg})
++}
+diff --git a/gateway/internal/auth/auth_test.go b/gateway/internal/auth/auth_test.go
+new file mode 100644
+index 0000000..14b9be1
+--- /dev/null
++++ b/gateway/internal/auth/auth_test.go
+@@ -0,0 +1,288 @@
++package auth
++
++import (
++	"context"
++	"crypto/ed25519"
++	"encoding/base64"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"strconv"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++var t0 = time.Unix(1_764_756_000, 0)
++
++type keys map[string]Principal
++
++func (k keys) LookupKey(_ context.Context, id string) (Principal, error) {
++	p, ok := k[id]
++	if !ok {
++		return Principal{}, ErrUnknownKey
++	}
++	return p, nil
++}
++
++type fixture struct {
++	agentKey, userKey ed25519.PrivateKey
++	verifier          *Verifier
++	nonces            *MemoryNonces
++	now               time.Time
++}
++
++func newFixture(t *testing.T) *fixture {
++	t.Helper()
++	agentPub, agentKey, _ := ed25519.GenerateKey(nil)
++	userPub, userKey, _ := ed25519.GenerateKey(nil)
++	revokedPub, _, _ := ed25519.GenerateKey(nil)
++	f := &fixture{agentKey: agentKey, userKey: userKey, now: t0}
++	f.nonces = &MemoryNonces{Now: func() time.Time { return f.now }}
++	f.verifier = &Verifier{
++		Keys: keys{
++			"agt_1":       {Kind: KindAgent, ID: "agt_1", UserID: "usr_1", PublicKey: agentPub},
++			"usr_1":       {Kind: KindUser, ID: "usr_1", UserID: "usr_1", PublicKey: userPub},
++			"agt_revoked": {Kind: KindAgent, ID: "agt_revoked", UserID: "usr_1", PublicKey: revokedPub, Revoked: true},
++		},
++		Nonces: f.nonces,
++		Now:    func() time.Time { return f.now },
++	}
++	return f
++}
++
++var nonceSeq atomic.Int64
++
++func freshNonce() string { return "nonce-" + strconv.FormatInt(1_000_000_000+nonceSeq.Add(1), 10) }
++
++func signed(t *testing.T, method, uri, body, keyID string, key ed25519.PrivateKey, at time.Time) *http.Request {
++	t.Helper()
++	r := httptest.NewRequest(method, uri, strings.NewReader(body))
++	if err := SignRequest(r, keyID, key, at, freshNonce()); err != nil {
++		t.Fatal(err)
++	}
++	return r
++}
++
++func TestValidRequestVerifies(t *testing.T) {
++	f := newFixture(t)
++	r := signed(t, http.MethodPost, "/v1/intents?dry_run=1", `{"amount_paise":45000}`, "agt_1", f.agentKey, t0)
++	p, body, err := f.verifier.Verify(r)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if p.ID != "agt_1" || p.Kind != KindAgent || p.UserID != "usr_1" || string(body) != `{"amount_paise":45000}` {
++		t.Fatalf("got %+v %q", p, body)
++	}
++}
++
++// Task 13's done-criterion: tampered and replayed requests are rejected.
++func TestTamperedRequestsAreRejected(t *testing.T) {
++	f := newFixture(t)
++	tamper := map[string]func(r *http.Request){
++		"body changed": func(r *http.Request) {
++			r.Body = io.NopCloser(strings.NewReader(`{"amount_paise":4500000}`))
++		},
++		"method changed":   func(r *http.Request) { r.Method = http.MethodPut },
++		"path changed":     func(r *http.Request) { r.URL.Path = "/v1/agents/agt_1/contain"; r.RequestURI = "" },
++		"query changed":    func(r *http.Request) { r.URL.RawQuery = "dry_run=0" },
++		"timestamp moved":  func(r *http.Request) { r.Header.Set(HeaderTimestamp, strconv.FormatInt(t0.Unix()+1, 10)) },
++		"nonce changed":    func(r *http.Request) { r.Header.Set(HeaderNonce, "another-nonce-0000001") },
++		"claims other key": func(r *http.Request) { r.Header.Set(HeaderKeyID, "usr_1") },
++		"signature flipped": func(r *http.Request) {
++			sig, _ := base64.StdEncoding.DecodeString(r.Header.Get(HeaderSignature))
++			sig[10] ^= 1
++			r.Header.Set(HeaderSignature, base64.StdEncoding.EncodeToString(sig))
++		},
++	}
++	for name, change := range tamper {
++		t.Run(name, func(t *testing.T) {
++			r := signed(t, http.MethodPost, "/v1/intents?dry_run=1", `{"amount_paise":45000}`, "agt_1", f.agentKey, t0)
++			change(r)
++			if _, _, err := f.verifier.Verify(r); err != ErrBadSignature {
++				t.Fatalf("err = %v, want bad_signature", err)
++			}
++		})
++	}
++}
++
++func TestReplayIsRejected(t *testing.T) {
++	f := newFixture(t)
++	r := signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_1", f.agentKey, t0)
++	headers := r.Header.Clone()
++
++	if _, _, err := f.verifier.Verify(r); err != nil {
++		t.Fatal(err)
++	}
++	again := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(`{}`))
++	again.Header = headers
++	if _, _, err := f.verifier.Verify(again); err != ErrReplay {
++		t.Fatalf("replay: %v", err)
++	}
++
++	// After the nonce expires the timestamp is stale anyway: a captured
++	// request is never usable again.
++	f.now = t0.Add(11 * time.Minute)
++	late := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(`{}`))
++	late.Header = headers
++	if _, _, err := f.verifier.Verify(late); err != ErrStale {
++		t.Fatalf("late replay: %v", err)
++	}
++}
++
++// Fifty copies of one request sent at once: exactly one gets through.
++func TestConcurrentReplayLetsOneThrough(t *testing.T) {
++	f := newFixture(t)
++	orig := signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_1", f.agentKey, t0)
++
++	var ok atomic.Int32
++	var wg sync.WaitGroup
++	for range 50 {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			r := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(`{}`))
++			r.Header = orig.Header.Clone()
++			if _, _, err := f.verifier.Verify(r); err == nil {
++				ok.Add(1)
++			}
++		}()
++	}
++	wg.Wait()
++	if ok.Load() != 1 {
++		t.Fatalf("%d copies accepted, want 1", ok.Load())
++	}
++}
++
++func TestOtherRefusals(t *testing.T) {
++	f := newFixture(t)
++	_, otherKey, _ := ed25519.GenerateKey(nil)
++
++	tests := []struct {
++		name string
++		req  func() *http.Request
++		want *Error
++	}{
++		{"no headers", func() *http.Request { return httptest.NewRequest(http.MethodPost, "/v1/intents", nil) }, ErrMissing},
++		{"too old", func() *http.Request {
++			return signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_1", f.agentKey, t0.Add(-6*time.Minute))
++		}, ErrStale},
++		{"from the future", func() *http.Request {
++			return signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_1", f.agentKey, t0.Add(6*time.Minute))
++		}, ErrStale},
++		{"unknown agent", func() *http.Request {
++			return signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_ghost", f.agentKey, t0)
++		}, ErrUnknownKey},
++		{"unknown prefix", func() *http.Request {
++			return signed(t, http.MethodPost, "/v1/intents", `{}`, "svc_1", f.agentKey, t0)
++		}, ErrMissing},
++		{"signed with the wrong key", func() *http.Request {
++			return signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_1", otherKey, t0)
++		}, ErrBadSignature},
++		{"revoked agent", func() *http.Request {
++			return signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_revoked", otherKey, t0)
++		}, ErrRevoked},
++		{"short nonce", func() *http.Request {
++			r := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(`{}`))
++			_ = SignRequest(r, "agt_1", f.agentKey, t0, "short")
++			return r
++		}, ErrMissing},
++		{"body over 64 KiB", func() *http.Request {
++			return signed(t, http.MethodPost, "/v1/intents", strings.Repeat("x", MaxBody+1), "agt_1", f.agentKey, t0)
++		}, ErrBodyTooLarge},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			if _, _, err := f.verifier.Verify(tt.req()); err != tt.want {
++				t.Fatalf("err = %v, want %v", err, tt.want)
++			}
++		})
++	}
++}
++
++// A request with a bad signature must not use up the signer's nonce.
++func TestBadSignatureDoesNotBurnTheNonce(t *testing.T) {
++	f := newFixture(t)
++	r := signed(t, http.MethodPost, "/v1/intents", `{}`, "agt_1", f.agentKey, t0)
++	forged := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(`{"evil":true}`))
++	forged.Header = r.Header.Clone()
++	if _, _, err := f.verifier.Verify(forged); err != ErrBadSignature {
++		t.Fatalf("forged: %v", err)
++	}
++	if _, _, err := f.verifier.Verify(r); err != nil {
++		t.Fatalf("the genuine request must still pass: %v", err)
++	}
++}
++
++func TestRequireMiddleware(t *testing.T) {
++	f := newFixture(t)
++	var seen Principal
++	var seenBody string
++	h := f.verifier.Require(KindAgent, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		seen, _ = FromContext(r.Context())
++		b, _ := io.ReadAll(r.Body)
++		seenBody = string(b)
++		w.WriteHeader(http.StatusNoContent)
++	}))
++
++	rec := httptest.NewRecorder()
++	h.ServeHTTP(rec, signed(t, http.MethodPost, "/v1/intents", `{"a":1}`, "agt_1", f.agentKey, t0))
++	if rec.Code != http.StatusNoContent || seen.ID != "agt_1" || seenBody != `{"a":1}` {
++		t.Fatalf("agent request: %d %+v %q", rec.Code, seen, seenBody)
++	}
++
++	rec = httptest.NewRecorder()
++	h.ServeHTTP(rec, signed(t, http.MethodPost, "/v1/intents", `{}`, "usr_1", f.userKey, t0))
++	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"wrong_principal"`) {
++		t.Fatalf("user key on an agent route: %d %s", rec.Code, rec.Body)
++	}
++
++	rec = httptest.NewRecorder()
++	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/intents", nil))
++	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"missing_signature"`) {
++		t.Fatalf("unsigned: %d %s", rec.Code, rec.Body)
++	}
++}
++
++func TestMemoryNoncesExpireAndSweep(t *testing.T) {
++	now := t0
++	m := &MemoryNonces{Now: func() time.Time { return now }}
++	ctx := context.Background()
++
++	if fresh, _ := m.Remember(ctx, "agt_1", "n", time.Minute); !fresh {
++		t.Fatal("first use should be fresh")
++	}
++	if fresh, _ := m.Remember(ctx, "agt_2", "n", time.Minute); !fresh {
++		t.Fatal("nonces are per signer")
++	}
++	if fresh, _ := m.Remember(ctx, "agt_1", "n", time.Minute); fresh {
++		t.Fatal("second use within ttl must be refused")
++	}
++	now = now.Add(time.Minute)
++	if fresh, _ := m.Remember(ctx, "agt_1", "n", time.Minute); !fresh {
++		t.Fatal("after ttl the nonce may be stored again")
++	}
++
++	now = now.Add(time.Hour)
++	for i := range 1024 {
++		_, _ = m.Remember(ctx, "agt_x", strconv.Itoa(i), time.Second)
++	}
++	if m.Len() > 1024 {
++		t.Fatalf("expired nonces were not swept: %d held", m.Len())
++	}
++}
++
++// The worked example in docs/request-signing.md must match the code exactly.
++func TestSpecExampleMatchesCode(t *testing.T) {
++	doc, err := os.ReadFile("../../../docs/request-signing.md")
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := string(StringToSign("POST", "/v1/intents", "agt_01", 1764756000, "n0nce-1234567890ab", []byte(`{"amount_paise":45000}`)))
++	if !strings.Contains(string(doc), "```\n"+want+"\n```") {
++		t.Fatalf("the spec's example is out of date; it should read:\n%s", want)
++	}
++}
+diff --git a/gateway/internal/auth/nonces.go b/gateway/internal/auth/nonces.go
+new file mode 100644
+index 0000000..1411841
+--- /dev/null
++++ b/gateway/internal/auth/nonces.go
+@@ -0,0 +1,55 @@
++package auth
++
++import (
++	"context"
++	"sync"
++	"time"
++)
++
++// MemoryNonces is an in-process NonceStore. It is correct for one gateway
++// instance; with several, use the Redis store (task 16) so every instance
++// sees every nonce.
++type MemoryNonces struct {
++	Now func() time.Time
++
++	mu      sync.Mutex
++	seen    map[string]time.Time // keyID + "\x00" + nonce -> expiry
++	inserts int
++}
++
++// Remember records the nonce and reports whether it was new.
++func (m *MemoryNonces) Remember(_ context.Context, keyID, nonce string, ttl time.Duration) (bool, error) {
++	now := time.Now()
++	if m.Now != nil {
++		now = m.Now()
++	}
++	k := keyID + "\x00" + nonce
++
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if m.seen == nil {
++		m.seen = map[string]time.Time{}
++	}
++	if exp, ok := m.seen[k]; ok && now.Before(exp) {
++		return false, nil
++	}
++	m.seen[k] = now.Add(ttl)
++
++	// Sweep expired entries now and then, so memory stays bounded.
++	m.inserts++
++	if m.inserts%1024 == 0 {
++		for key, exp := range m.seen {
++			if !now.Before(exp) {
++				delete(m.seen, key)
++			}
++		}
++	}
++	return true, nil
++}
++
++// Len reports how many nonces are held (for tests and metrics).
++func (m *MemoryNonces) Len() int {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	return len(m.seen)
++}
+diff --git a/gateway/internal/store/keys.go b/gateway/internal/store/keys.go
+new file mode 100644
+index 0000000..581a5fc
+--- /dev/null
++++ b/gateway/internal/store/keys.go
+@@ -0,0 +1,43 @@
++package store
++
++import (
++	"context"
++	"crypto/ed25519"
++	"database/sql"
++	"errors"
++
++	"github.com/shivemn/piegen/gateway/internal/auth"
++)
++
++// Keys looks up signers' public keys in Postgres.
++type Keys struct{ DB *sql.DB }
++
++// LookupKey implements auth.KeyStore.
++func (k Keys) LookupKey(ctx context.Context, keyID string) (auth.Principal, error) {
++	kind, ok := auth.KindOf(keyID)
++	if !ok {
++		return auth.Principal{}, auth.ErrUnknownKey
++	}
++
++	var p auth.Principal
++	var pub []byte
++	var err error
++	switch kind {
++	case auth.KindAgent:
++		var status string
++		err = k.DB.QueryRowContext(ctx,
++			`SELECT user_id, public_key, status FROM agents WHERE id = $1`, keyID).Scan(&p.UserID, &pub, &status)
++		p.Revoked = status == "revoked"
++	case auth.KindUser:
++		p.UserID = keyID
++		err = k.DB.QueryRowContext(ctx, `SELECT public_key FROM users WHERE id = $1`, keyID).Scan(&pub)
++	}
++	if errors.Is(err, sql.ErrNoRows) {
++		return auth.Principal{}, auth.ErrUnknownKey
++	}
++	if err != nil {
++		return auth.Principal{}, err
++	}
++	p.Kind, p.ID, p.PublicKey = kind, keyID, ed25519.PublicKey(pub)
++	return p, nil
++}
+diff --git a/gateway/internal/store/store_integration_test.go b/gateway/internal/store/store_integration_test.go
+index 906c239..6185965 100644
+--- a/gateway/internal/store/store_integration_test.go
++++ b/gateway/internal/store/store_integration_test.go
+@@ -18,6 +18,7 @@ import (
+ 	_ "github.com/jackc/pgx/v5/stdlib"
+ 
+ 	"github.com/shivemn/piegen/gateway/db"
++	"github.com/shivemn/piegen/gateway/internal/auth"
+ 	"github.com/shivemn/piegen/gateway/internal/domain"
+ )
+ 
+@@ -133,3 +134,30 @@ func mustExec(t *testing.T, conn *sql.DB, q string) {
+ 		t.Fatalf("%v\n%s", err, q)
+ 	}
+ }
++
++func TestKeysLookup(t *testing.T) {
++	ctx := context.Background()
++	conn, ms := openTestDB(t), migrations(t)
++	if _, err := Migrate(ctx, conn, ms); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
++
++	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
++	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
++	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key, status) VALUES ('agt_2', 'usr_1', 'old', decode(repeat('33', 32), 'hex'), 'revoked')`)
++
++	k := Keys{DB: conn}
++	if p, err := k.LookupKey(ctx, "agt_1"); err != nil || p.UserID != "usr_1" || p.Revoked || p.PublicKey[0] != 0x22 {
++		t.Fatalf("agent: %+v %v", p, err)
++	}
++	if p, err := k.LookupKey(ctx, "agt_2"); err != nil || !p.Revoked {
++		t.Fatalf("revoked agent: %+v %v", p, err)
++	}
++	if p, err := k.LookupKey(ctx, "usr_1"); err != nil || p.Kind != auth.KindUser || p.PublicKey[0] != 0x11 {
++		t.Fatalf("user: %+v %v", p, err)
++	}
++	if _, err := k.LookupKey(ctx, "agt_ghost"); err != auth.ErrUnknownKey {
++		t.Fatalf("unknown: %v", err)
++	}
++}

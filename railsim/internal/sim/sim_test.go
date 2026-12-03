@@ -131,13 +131,13 @@ type recorder struct {
 	txns []Txn
 }
 
-func (r *recorder) TxnSettled(t Txn) {
+func (r *recorder) TxnSettled(t Txn, _ int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.txns = append(r.txns, t)
 }
 
-func (r *recorder) RefundSettled(Refund) {}
+func (r *recorder) RefundSettled(Refund, int) {}
 
 func TestNotifierHearsEverySettlement(t *testing.T) {
 	rec := &recorder{}

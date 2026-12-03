@@ -45,6 +45,7 @@ services:
       PIEGEN_RAILSIM_SETTLE_DELAY: 300ms
       PIEGEN_WEBHOOK_URL: http://gateway:8080/v1/rail/webhooks
       PIEGEN_WEBHOOK_SECRET: local-dev-webhook-secret # local only
+      PIEGEN_RAILSIM_ADMIN_TOKEN: local-dev-admin-token # enables fault injection locally
     ports: ["8090:8090"]
 
   gateway:

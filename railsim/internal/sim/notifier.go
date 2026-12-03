@@ -39,20 +39,21 @@ type WebhookSender struct {
 }
 
 // TxnSettled turns a settled transaction into an event and sends it in the background.
-func (w *WebhookSender) TxnSettled(t Txn) {
+func (w *WebhookSender) TxnSettled(t Txn, copies int) {
 	typ := "payment.succeeded"
 	if t.Status == StatusFailure {
 		typ = "payment.failed"
 	}
-	w.queue(typ, t.UpdatedAt, t)
+	w.queue(typ, t.UpdatedAt, t, copies)
 }
 
 // RefundSettled sends a refund.succeeded event in the background.
-func (w *WebhookSender) RefundSettled(r Refund) {
-	w.queue("refund.succeeded", r.UpdatedAt, r)
+func (w *WebhookSender) RefundSettled(r Refund, copies int) {
+	w.queue("refund.succeeded", r.UpdatedAt, r, copies)
 }
 
-func (w *WebhookSender) queue(typ string, at time.Time, data any) {
+// queue sends the event copies times, one after another, all with the same ID.
+func (w *WebhookSender) queue(typ string, at time.Time, data any, copies int) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		w.log().Error("webhook: cannot encode event data", "type", typ, "err", err)
@@ -64,7 +65,9 @@ func (w *WebhookSender) queue(typ string, at time.Time, data any) {
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
-		_ = w.Send(ev)
+		for range max(copies, 1) {
+			_ = w.Send(ev)
+		}
 	}()
 }
 

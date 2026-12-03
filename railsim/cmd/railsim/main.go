@@ -6,6 +6,7 @@
 //	PIEGEN_RAILSIM_SETTLE_DELAY  how long payments stay PENDING (default 300ms)
 //	PIEGEN_WEBHOOK_URL           where settled payments are posted (optional)
 //	PIEGEN_WEBHOOK_SECRET        HMAC secret for webhook signatures (required with the URL)
+//	PIEGEN_RAILSIM_ADMIN_TOKEN   enables /admin/faults (fault injection); keep it secret in public demos
 package main
 
 import (
@@ -44,7 +45,13 @@ func main() {
 		notifier = sender
 	}
 
-	s := sim.New(sim.Options{SettleDelay: delay, Notifier: notifier})
+	adminToken := os.Getenv("PIEGEN_RAILSIM_ADMIN_TOKEN")
+	if adminToken != "" && len(adminToken) < 16 {
+		log.Error("PIEGEN_RAILSIM_ADMIN_TOKEN must be at least 16 characters")
+		os.Exit(2)
+	}
+
+	s := sim.New(sim.Options{SettleDelay: delay, Notifier: notifier, AdminToken: adminToken})
 	s.Seed()
 
 	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
@@ -53,7 +60,7 @@ func main() {
 	defer stop()
 
 	go func() {
-		log.Info("listening", "addr", addr, "settle_delay", delay.String(), "webhooks", notifier != nil)
+		log.Info("listening", "addr", addr, "settle_delay", delay.String(), "webhooks", notifier != nil, "fault_injection", adminToken != "")
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("railsim stopped", "err", err)
 			stop()

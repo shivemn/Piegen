@@ -1,10 +1,12 @@
 package sim
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const maxBody = 64 << 10
@@ -18,6 +20,7 @@ const maxBody = 64 << 10
 //	POST /mandates       block funds for Reserve Pay (201, or 200 for a repeat)
 //	GET  /mandates/{id}  a block's balance and status
 //	POST /mandates/{id}/revoke  end a block and release what is left
+//	GET|PUT|DELETE /admin/faults[/{payee}]  fault injection (only when an admin token is set)
 //	GET  /payees         registered payees
 //	GET  /healthz        health check
 func (s *Sim) Handler() http.Handler {
@@ -37,8 +40,21 @@ func (s *Sim) Handler() http.Handler {
 			return
 		}
 		txn, created, err := s.Pay(req)
+		if err == nil {
+			// The payment already exists; only the answer is late. A client
+			// that gives up has still paid, and must find out by asking again.
+			if d := s.FaultFor(req.PayeeVPA).responseDelay(); d > 0 {
+				select {
+				case <-time.After(d):
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}
 		writeResult(w, txn, created, err)
 	})
+
+	s.adminRoutes(mux)
 
 	mux.HandleFunc("POST /refund", func(w http.ResponseWriter, r *http.Request) {
 		var req RefundRequest
@@ -99,6 +115,43 @@ func (s *Sim) Handler() http.Handler {
 	})
 
 	return mux
+}
+
+func (s *Sim) adminRoutes(mux *http.ServeMux) {
+	guard := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if s.opts.AdminToken == "" {
+				writeJSON(w, http.StatusNotFound, &Error{"NOT_FOUND", "fault injection is switched off"})
+				return
+			}
+			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(s.opts.AdminToken)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, &Error{"UNAUTHORIZED", "admin token required"})
+				return
+			}
+			h(w, r)
+		}
+	}
+
+	mux.HandleFunc("GET /admin/faults", guard(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.Faults())
+	}))
+	mux.HandleFunc("PUT /admin/faults/{payee}", guard(func(w http.ResponseWriter, r *http.Request) {
+		var f Fault
+		if !decodeJSON(w, r, &f) {
+			return
+		}
+		payee := r.PathValue("payee")
+		if err := s.SetFault(payee, f); err != nil {
+			writeResult(w, nil, false, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, PayeeFault{Payee: payee, Fault: f})
+	}))
+	mux.HandleFunc("DELETE /admin/faults/{payee}", guard(func(w http.ResponseWriter, r *http.Request) {
+		s.ClearFault(r.PathValue("payee"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
 }
 
 // decodeJSON reads a strict JSON body into v, or writes the error and returns false.

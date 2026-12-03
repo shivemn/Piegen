@@ -1,0 +1,1374 @@
+diff --git a/README.md b/README.md
+index e2484e6..b7c980d 100644
+--- a/README.md
++++ b/README.md
+@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
+ 
+ It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
+ 
+-> **Status:** Phase 0 and Phase A are done (domain model, database schema, append-only ledger, transactional outbox), and the UPI simulator takes payments and sends signed webhooks. The decision pipeline arrives in Phase C. See the [build plan](docs/design.md#build-plan).
++> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. Phase C has started: signed requests ([spec](docs/request-signing.md)) and signed mandates work; the decision pipeline is next. See the [build plan](docs/design.md#build-plan).
+ 
+ ## Why
+ 
+@@ -79,7 +79,7 @@ docs/           design, ADRs, diagrams
+ | 0 | Groundwork | 1-4 | done |
+ | A | Database, ledger, outbox | 5-7 | done |
+ | B | UPI simulator | 8-12 | done |
+-| C | Gateway core | 13-22 | |
++| C | Gateway core | 13-22 | 13-14 done |
+ | D | Risk scoring | 23-27 | |
+ | E | Approvals and undo | 28-32 | |
+ | F | MCP server, demo agent, red team | 33-38 | |
+diff --git a/docs/design.md b/docs/design.md
+index 64a42e4..ab38477 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -343,7 +343,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
+ ### Phase C: Gateway core (10 tasks)
+ 
+ - [x] **13. Agent identity** (MVP): Ed25519 key pairs, a written request-signing spec, verification middleware, nonce and timestamp replay checks. Done when replayed and tampered requests are rejected.
+-- [ ] **14. Mandates** (MVP): create, user signature, revoke, versioning. Done when an edited mandate fails verification.
++- [x] **14. Mandates** (MVP): create, user signature, revoke, versioning. Done when an edited mandate fails verification.
+ - [ ] **15. Intent API with idempotency** (MVP): `POST /v1/intents`; same key returns the first response. Done when 50 parallel retries create one payment.
+ - [ ] **16. Budget and rate scripts** (MVP): one Redis Lua script for idempotency, rate limit and hold; scripts for settle and release. Done when unit tests cover cap edges.
+ - [ ] **17. Embedded policy** (MVP): OPA as a Go library, starter Rego rules, `opa test` in CI, policy version stored on each decision. Done when each rule has an allow and a deny test.
+diff --git a/gateway/cmd/gateway/main.go b/gateway/cmd/gateway/main.go
+index 8018e2a..583e59c 100644
+--- a/gateway/cmd/gateway/main.go
++++ b/gateway/cmd/gateway/main.go
+@@ -1,30 +1,106 @@
+ // Command gateway runs Piegen's payment gateway.
++//
++// Environment:
++//
++//	PIEGEN_GATEWAY_ADDR   listen address (default :8080)
++//	PIEGEN_DATABASE_URL   Postgres URL; without it the gateway serves only /healthz
++//	PIEGEN_MIGRATE        "false" to skip applying migrations at start (default true)
+ package main
+ 
+ import (
+ 	"context"
++	"database/sql"
++	"fmt"
+ 	"log/slog"
++	"net/http"
+ 	"os"
+ 	"os/signal"
+ 	"syscall"
+ 	"time"
+ 
++	_ "github.com/jackc/pgx/v5/stdlib"
++
++	"github.com/shivemn/piegen/gateway/db"
++	"github.com/shivemn/piegen/gateway/internal/api"
++	"github.com/shivemn/piegen/gateway/internal/auth"
++	"github.com/shivemn/piegen/gateway/internal/mandates"
+ 	"github.com/shivemn/piegen/gateway/internal/server"
++	"github.com/shivemn/piegen/gateway/internal/store"
+ )
+ 
+ func main() {
+ 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
++	slog.SetDefault(log)
++
++	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++	defer stop()
++
++	if err := run(ctx, log); err != nil {
++		log.Error("gateway stopped", "err", err)
++		os.Exit(1)
++	}
++}
+ 
++func run(ctx context.Context, log *slog.Logger) error {
+ 	addr := os.Getenv("PIEGEN_GATEWAY_ADDR")
+ 	if addr == "" {
+ 		addr = ":8080"
+ 	}
+ 
+-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+-	defer stop()
++	var apiHandler http.Handler
++	if url := os.Getenv("PIEGEN_DATABASE_URL"); url != "" {
++		conn, err := openDB(ctx, url)
++		if err != nil {
++			return err
++		}
++		defer conn.Close()
+ 
+-	if err := server.Run(ctx, addr, server.Routes(), 10*time.Second, log); err != nil {
+-		log.Error("gateway stopped", "err", err)
+-		os.Exit(1)
++		if os.Getenv("PIEGEN_MIGRATE") != "false" {
++			ms, err := store.ParseMigrations(db.Migrations, "migrations")
++			if err != nil {
++				return err
++			}
++			applied, err := store.Migrate(ctx, conn, ms)
++			if err != nil {
++				return err
++			}
++			log.Info("migrations applied", "versions", applied)
++		}
++
++		apiHandler = api.Handler(api.Deps{
++			// In-memory nonces are right for one instance; Redis replaces them in task 16.
++			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: &auth.MemoryNonces{}},
++			Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
++		})
++	} else {
++		log.Warn("PIEGEN_DATABASE_URL is not set: serving /healthz only")
++	}
++
++	return server.Run(ctx, addr, server.Routes(apiHandler), 10*time.Second, log)
++}
++
++// openDB connects and waits up to 30 s for Postgres, which may still be
++// starting when the gateway does (docker compose, Render).
++func openDB(ctx context.Context, url string) (*sql.DB, error) {
++	conn, err := sql.Open("pgx", url)
++	if err != nil {
++		return nil, err
++	}
++	conn.SetMaxOpenConns(20)
++	conn.SetConnMaxIdleTime(5 * time.Minute)
++
++	deadline := time.Now().Add(30 * time.Second)
++	for {
++		pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
++		err = conn.PingContext(pingCtx)
++		cancel()
++		if err == nil {
++			return conn, nil
++		}
++		if time.Now().After(deadline) || ctx.Err() != nil {
++			conn.Close()
++			return nil, fmt.Errorf("database unreachable: %w", err)
++		}
++		time.Sleep(time.Second)
+ 	}
+ }
+diff --git a/gateway/db/migrations/00002_mandate_superseded.sql b/gateway/db/migrations/00002_mandate_superseded.sql
+new file mode 100644
+index 0000000..8e8fc6b
+--- /dev/null
++++ b/gateway/db/migrations/00002_mandate_superseded.sql
+@@ -0,0 +1,17 @@
++-- A mandate is changed by signing a new version; the old version becomes
++-- 'superseded' rather than 'revoked', so history shows which one replaced it.
++
++-- +goose Up
++ALTER TABLE mandates DROP CONSTRAINT mandates_status_check;
++ALTER TABLE mandates ADD CONSTRAINT mandates_status_check
++    CHECK (status IN ('active', 'revoked', 'exhausted', 'superseded'));
++
++-- At most one active version per mandate.
++CREATE UNIQUE INDEX mandates_one_active_version_idx ON mandates (id) WHERE status = 'active';
++
++-- +goose Down
++DROP INDEX mandates_one_active_version_idx;
++UPDATE mandates SET status = 'revoked' WHERE status = 'superseded';
++ALTER TABLE mandates DROP CONSTRAINT mandates_status_check;
++ALTER TABLE mandates ADD CONSTRAINT mandates_status_check
++    CHECK (status IN ('active', 'revoked', 'exhausted'));
+diff --git a/gateway/db/tests/04_mandate_versions.sql b/gateway/db/tests/04_mandate_versions.sql
+new file mode 100644
+index 0000000..4d4cf29
+--- /dev/null
++++ b/gateway/db/tests/04_mandate_versions.sql
+@@ -0,0 +1,34 @@
++-- Task 14: versions replace each other; only one is active at a time.
++BEGIN;
++\ir _setup.inc
++
++-- Version 2 of man_1, signed separately.
++INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
++                      approval_threshold_paise, allowed_payees, allowed_categories, valid_from, valid_until, signature)
++SELECT id, 2, user_id, agent_id, purpose, 300000, per_txn_cap_paise, approval_threshold_paise,
++       allowed_payees, allowed_categories, valid_from, valid_until, decode(repeat('44', 64), 'hex')
++FROM mandates WHERE id = 'man_1' AND version = 1
++ON CONFLICT DO NOTHING;
++SELECT pg_temp.ok((SELECT count(*) FROM mandates WHERE id = 'man_1') = 1,
++                  'two active versions are refused (the insert above must not land)');
++
++SELECT pg_temp.refuses($$INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
++                         approval_threshold_paise, allowed_payees, valid_from, valid_until, signature)
++                         SELECT id, 2, user_id, agent_id, purpose, 300000, per_txn_cap_paise, approval_threshold_paise,
++                                allowed_payees, valid_from, valid_until, decode(repeat('44', 64), 'hex')
++                         FROM mandates WHERE id = 'man_1'$$, 'a second active version');
++
++UPDATE mandates SET status = 'superseded' WHERE id = 'man_1' AND version = 1;
++INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
++                      approval_threshold_paise, allowed_payees, allowed_categories, valid_from, valid_until, signature)
++SELECT id, 2, user_id, agent_id, purpose, 300000, per_txn_cap_paise, approval_threshold_paise,
++       allowed_payees, allowed_categories, valid_from, valid_until, decode(repeat('44', 64), 'hex')
++FROM mandates WHERE id = 'man_1' AND version = 1;
++
++SELECT pg_temp.ok((SELECT string_agg(version || ':' || status, ',' ORDER BY version) FROM mandates WHERE id = 'man_1')
++                  = '1:superseded,2:active', 'v1 superseded, v2 active');
++SELECT pg_temp.refuses($$UPDATE mandates SET total_cap_paise = 1 WHERE id = 'man_1' AND version = 2$$,
++                       'the new version is just as frozen');
++SELECT pg_temp.refuses($$UPDATE mandates SET status = 'paused' WHERE id = 'man_1' AND version = 2$$, 'unknown status');
++
++ROLLBACK;
+diff --git a/gateway/internal/api/api.go b/gateway/internal/api/api.go
+new file mode 100644
+index 0000000..eb0ae52
+--- /dev/null
++++ b/gateway/internal/api/api.go
+@@ -0,0 +1,184 @@
++// Package api serves the gateway's /v1 HTTP API.
++package api
++
++import (
++	"encoding/base64"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"time"
++
++	"github.com/shivemn/piegen/gateway/internal/auth"
++	"github.com/shivemn/piegen/gateway/internal/domain"
++	"github.com/shivemn/piegen/gateway/internal/mandates"
++)
++
++// Deps are the services behind the API.
++type Deps struct {
++	Verifier *auth.Verifier
++	Mandates *mandates.Service
++}
++
++// Handler returns the /v1 routes. Every route requires a signed request.
++//
++//	POST /v1/mandates/preview         user  bytes to sign for these terms
++//	POST /v1/mandates                 user  create v1 (signed)
++//	GET  /v1/mandates/{id}            user  latest version
++//	POST /v1/mandates/{id}/versions   user  replace with a new signed version
++//	POST /v1/mandates/{id}/revoke     user  end the active version
++func Handler(d Deps) http.Handler {
++	mux := http.NewServeMux()
++	user := func(h http.HandlerFunc) http.Handler { return d.Verifier.Require(auth.KindUser, h) }
++
++	mux.Handle("POST /v1/mandates/preview", user(func(w http.ResponseWriter, r *http.Request) {
++		p, _ := auth.FromContext(r.Context())
++		m, ok := decodeMandate(w, r)
++		if !ok {
++			return
++		}
++		writeJSON(w, http.StatusOK, map[string]string{
++			"signing_bytes": base64.StdEncoding.EncodeToString(mandates.SigningBytes(p.ID, m)),
++		})
++	}))
++
++	mux.Handle("POST /v1/mandates", user(func(w http.ResponseWriter, r *http.Request) {
++		p, _ := auth.FromContext(r.Context())
++		m, ok := decodeMandate(w, r)
++		if !ok {
++			return
++		}
++		created, err := d.Mandates.Create(r.Context(), p.ID, m)
++		if err != nil {
++			writeErr(w, err)
++			return
++		}
++		writeJSON(w, http.StatusCreated, toJSON(created))
++	}))
++
++	mux.Handle("GET /v1/mandates/{id}", user(func(w http.ResponseWriter, r *http.Request) {
++		p, _ := auth.FromContext(r.Context())
++		m, err := d.Mandates.Get(r.Context(), p.ID, r.PathValue("id"))
++		if err != nil {
++			writeErr(w, err)
++			return
++		}
++		writeJSON(w, http.StatusOK, toJSON(m))
++	}))
++
++	mux.Handle("POST /v1/mandates/{id}/versions", user(func(w http.ResponseWriter, r *http.Request) {
++		p, _ := auth.FromContext(r.Context())
++		m, ok := decodeMandate(w, r)
++		if !ok {
++			return
++		}
++		if m.ID != r.PathValue("id") {
++			writeJSON(w, http.StatusBadRequest, errBody("id_mismatch", "the body's id must match the URL"))
++			return
++		}
++		next, err := d.Mandates.NewVersion(r.Context(), p.ID, m)
++		if err != nil {
++			writeErr(w, err)
++			return
++		}
++		writeJSON(w, http.StatusCreated, toJSON(next))
++	}))
++
++	mux.Handle("POST /v1/mandates/{id}/revoke", user(func(w http.ResponseWriter, r *http.Request) {
++		p, _ := auth.FromContext(r.Context())
++		m, err := d.Mandates.Revoke(r.Context(), p.ID, r.PathValue("id"))
++		if err != nil {
++			writeErr(w, err)
++			return
++		}
++		writeJSON(w, http.StatusOK, toJSON(m))
++	}))
++
++	return mux
++}
++
++// MandateJSON is the wire form of a mandate. Money is in paise.
++type MandateJSON struct {
++	ID                     string    `json:"id"`
++	Version                int       `json:"version"`
++	UserID                 string    `json:"user_id,omitempty"` // set by the server from the signer
++	AgentID                string    `json:"agent_id"`
++	Purpose                string    `json:"purpose"`
++	TotalCapPaise          int64     `json:"total_cap_paise"`
++	PerTxnCapPaise         int64     `json:"per_txn_cap_paise"`
++	ApprovalThresholdPaise int64     `json:"approval_threshold_paise"`
++	AllowedPayees          []string  `json:"allowed_payees"`
++	AllowedCategories      []string  `json:"allowed_categories"`
++	ValidFrom              time.Time `json:"valid_from"`
++	ValidUntil             time.Time `json:"valid_until"`
++	Signature              string    `json:"signature,omitempty"` // base64 Ed25519 over the signing bytes
++	Status                 string    `json:"status,omitempty"`
++}
++
++func toJSON(m domain.Mandate) MandateJSON {
++	return MandateJSON{
++		ID: m.ID, Version: m.Version, UserID: m.UserID, AgentID: m.AgentID, Purpose: m.Purpose,
++		TotalCapPaise: int64(m.TotalCap), PerTxnCapPaise: int64(m.PerTxnCap), ApprovalThresholdPaise: int64(m.ApprovalThreshold),
++		AllowedPayees: nonNil(m.AllowedPayees), AllowedCategories: nonNil(m.AllowedCategories),
++		ValidFrom: m.ValidFrom.UTC(), ValidUntil: m.ValidUntil.UTC(),
++		Signature: base64.StdEncoding.EncodeToString(m.Signature), Status: string(m.Status),
++	}
++}
++
++func decodeMandate(w http.ResponseWriter, r *http.Request) (domain.Mandate, bool) {
++	var j MandateJSON
++	dec := json.NewDecoder(r.Body)
++	dec.DisallowUnknownFields()
++	if err := dec.Decode(&j); err != nil {
++		writeJSON(w, http.StatusBadRequest, errBody("bad_request", "body is not a valid mandate"))
++		return domain.Mandate{}, false
++	}
++	sig, err := base64.StdEncoding.DecodeString(j.Signature)
++	if err != nil {
++		writeJSON(w, http.StatusBadRequest, errBody("bad_request", "signature must be base64"))
++		return domain.Mandate{}, false
++	}
++	return domain.Mandate{
++		ID: j.ID, Version: j.Version, AgentID: j.AgentID, Purpose: j.Purpose,
++		TotalCap: domain.Money(j.TotalCapPaise), PerTxnCap: domain.Money(j.PerTxnCapPaise),
++		ApprovalThreshold: domain.Money(j.ApprovalThresholdPaise),
++		AllowedPayees:     j.AllowedPayees, AllowedCategories: j.AllowedCategories,
++		ValidFrom: j.ValidFrom, ValidUntil: j.ValidUntil, Signature: sig,
++	}, true
++}
++
++// writeErr maps service errors to HTTP answers with stable codes.
++func writeErr(w http.ResponseWriter, err error) {
++	switch {
++	case errors.Is(err, domain.ErrInvalidMandate):
++		writeJSON(w, http.StatusUnprocessableEntity, errBody("invalid_mandate", err.Error()))
++	case errors.Is(err, mandates.ErrBadSignature):
++		writeJSON(w, http.StatusUnprocessableEntity, errBody("bad_mandate_signature", err.Error()))
++	case errors.Is(err, mandates.ErrUnknownAgent):
++		writeJSON(w, http.StatusUnprocessableEntity, errBody("unknown_agent", err.Error()))
++	case errors.Is(err, mandates.ErrNotFound):
++		writeJSON(w, http.StatusNotFound, errBody("not_found", "no such mandate"))
++	case errors.Is(err, mandates.ErrVersion):
++		writeJSON(w, http.StatusConflict, errBody("version_conflict", err.Error()))
++	case errors.Is(err, mandates.ErrNotActive):
++		writeJSON(w, http.StatusConflict, errBody("not_active", err.Error()))
++	default:
++		writeJSON(w, http.StatusInternalServerError, errBody("internal", "unexpected error"))
++	}
++}
++
++func errBody(code, msg string) map[string]string {
++	return map[string]string{"error": code, "message": msg}
++}
++
++func writeJSON(w http.ResponseWriter, status int, v any) {
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(status)
++	_ = json.NewEncoder(w).Encode(v)
++}
++
++func nonNil(s []string) []string {
++	if s == nil {
++		return []string{}
++	}
++	return s
++}
+diff --git a/gateway/internal/api/api_test.go b/gateway/internal/api/api_test.go
+new file mode 100644
+index 0000000..480da20
+--- /dev/null
++++ b/gateway/internal/api/api_test.go
+@@ -0,0 +1,183 @@
++package api
++
++import (
++	"bytes"
++	"context"
++	"crypto/ed25519"
++	"encoding/base64"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/shivemn/piegen/gateway/internal/auth"
++	"github.com/shivemn/piegen/gateway/internal/mandates"
++)
++
++var now = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
++
++// keyStore exposes the mandate store's users and agents to auth.
++type keyStore struct {
++	users  map[string]ed25519.PublicKey
++	agents map[string]ed25519.PublicKey
++}
++
++func (k keyStore) LookupKey(_ context.Context, id string) (auth.Principal, error) {
++	if pub, ok := k.users[id]; ok {
++		return auth.Principal{Kind: auth.KindUser, ID: id, UserID: id, PublicKey: pub}, nil
++	}
++	if pub, ok := k.agents[id]; ok {
++		return auth.Principal{Kind: auth.KindAgent, ID: id, UserID: "usr_shi", PublicKey: pub}, nil
++	}
++	return auth.Principal{}, auth.ErrUnknownKey
++}
++
++type client struct {
++	t       *testing.T
++	h       http.Handler
++	keyID   string
++	key     ed25519.PrivateKey
++	counter atomic.Int64
++}
++
++func (c *client) do(method, path string, body any) (*httptest.ResponseRecorder, map[string]any) {
++	c.t.Helper()
++	var buf bytes.Buffer
++	if body != nil {
++		_ = json.NewEncoder(&buf).Encode(body)
++	}
++	r := httptest.NewRequest(method, path, &buf)
++	nonce := "test-nonce-" + strconv.FormatInt(1_000_000+c.counter.Add(1), 10)
++	if err := auth.SignRequest(r, c.keyID, c.key, now, nonce); err != nil {
++		c.t.Fatal(err)
++	}
++	rec := httptest.NewRecorder()
++	c.h.ServeHTTP(rec, r)
++	var out map[string]any
++	_ = json.Unmarshal(rec.Body.Bytes(), &out)
++	return rec, out
++}
++
++func setup(t *testing.T) (shi, agent *client) {
++	t.Helper()
++	shiPub, shiKey, _ := ed25519.GenerateKey(nil)
++	agentPub, agentKey, _ := ed25519.GenerateKey(nil)
++
++	st := mandates.NewMemStore()
++	st.Users["usr_shi"] = shiPub
++	st.Agents["agt_shopper"] = "usr_shi"
++
++	h := Handler(Deps{
++		Verifier: &auth.Verifier{
++			Keys:   keyStore{users: st.Users, agents: map[string]ed25519.PublicKey{"agt_shopper": agentPub}},
++			Nonces: &auth.MemoryNonces{Now: func() time.Time { return now }},
++			Now:    func() time.Time { return now },
++		},
++		Mandates: &mandates.Service{Store: st, Now: func() time.Time { return now }},
++	})
++	return &client{t: t, h: h, keyID: "usr_shi", key: shiKey}, &client{t: t, h: h, keyID: "agt_shopper", key: agentKey}
++}
++
++func weekly(version int) MandateJSON {
++	return MandateJSON{
++		ID: "man_weekly01", Version: version, AgentID: "agt_shopper", Purpose: "weekly groceries",
++		TotalCapPaise: 200000, PerTxnCapPaise: 80000, ApprovalThresholdPaise: 50000,
++		AllowedPayees: []string{"grocer@okaxis"}, AllowedCategories: []string{"groceries"},
++		ValidFrom: now, ValidUntil: now.Add(7 * 24 * time.Hour),
++	}
++}
++
++// signViaPreview does what the dashboard will: ask for the signing bytes,
++// sign them with the user's key in the browser, attach the signature.
++func signViaPreview(t *testing.T, c *client, m MandateJSON) MandateJSON {
++	t.Helper()
++	rec, out := c.do(http.MethodPost, "/v1/mandates/preview", m)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("preview: %d %v", rec.Code, out)
++	}
++	raw, _ := base64.StdEncoding.DecodeString(out["signing_bytes"].(string))
++	m.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(c.key, raw))
++	return m
++}
++
++func TestMandateLifecycleOverHTTP(t *testing.T) {
++	shi, _ := setup(t)
++
++	rec, out := shi.do(http.MethodPost, "/v1/mandates", signViaPreview(t, shi, weekly(1)))
++	if rec.Code != http.StatusCreated || out["status"] != "active" || out["user_id"] != "usr_shi" {
++		t.Fatalf("create: %d %v", rec.Code, out)
++	}
++
++	rec, out = shi.do(http.MethodGet, "/v1/mandates/man_weekly01", nil)
++	if rec.Code != http.StatusOK || out["total_cap_paise"] != float64(200000) {
++		t.Fatalf("get: %d %v", rec.Code, out)
++	}
++
++	v2 := weekly(2)
++	v2.TotalCapPaise = 300000
++	rec, out = shi.do(http.MethodPost, "/v1/mandates/man_weekly01/versions", signViaPreview(t, shi, v2))
++	if rec.Code != http.StatusCreated || out["version"] != float64(2) {
++		t.Fatalf("new version: %d %v", rec.Code, out)
++	}
++
++	rec, out = shi.do(http.MethodPost, "/v1/mandates/man_weekly01/revoke", nil)
++	if rec.Code != http.StatusOK || out["status"] != "revoked" {
++		t.Fatalf("revoke: %d %v", rec.Code, out)
++	}
++	rec, out = shi.do(http.MethodPost, "/v1/mandates/man_weekly01/revoke", nil)
++	if rec.Code != http.StatusConflict || out["error"] != "not_active" {
++		t.Fatalf("revoke twice: %d %v", rec.Code, out)
++	}
++}
++
++// Task 14's done-criterion, end to end: terms edited after signing are refused.
++func TestEditedMandateIsRefusedOverHTTP(t *testing.T) {
++	shi, _ := setup(t)
++	m := signViaPreview(t, shi, weekly(1))
++	m.TotalCapPaise = 2000000 // edited after signing
++
++	rec, out := shi.do(http.MethodPost, "/v1/mandates", m)
++	if rec.Code != http.StatusUnprocessableEntity || out["error"] != "bad_mandate_signature" {
++		t.Fatalf("got %d %v", rec.Code, out)
++	}
++	rec, _ = shi.do(http.MethodGet, "/v1/mandates/man_weekly01", nil)
++	if rec.Code != http.StatusNotFound {
++		t.Fatalf("a refused mandate must not exist: %d", rec.Code)
++	}
++}
++
++func TestMandateAPIRefusals(t *testing.T) {
++	shi, agent := setup(t)
++
++	// An agent can never create or change its own mandate.
++	rec, out := agent.do(http.MethodPost, "/v1/mandates", weekly(1))
++	if rec.Code != http.StatusForbidden || out["error"] != "wrong_principal" {
++		t.Fatalf("agent creating a mandate: %d %v", rec.Code, out)
++	}
++
++	bad := weekly(1)
++	bad.PerTxnCapPaise = 999999
++	rec, out = shi.do(http.MethodPost, "/v1/mandates", signViaPreview(t, shi, bad))
++	if rec.Code != http.StatusUnprocessableEntity || out["error"] != "invalid_mandate" {
++		t.Fatalf("invalid terms: %d %v", rec.Code, out)
++	}
++
++	rec, out = shi.do(http.MethodPost, "/v1/mandates", map[string]any{"id": "man_weekly01", "surprise": true})
++	if rec.Code != http.StatusBadRequest {
++		t.Fatalf("unknown field: %d %v", rec.Code, out)
++	}
++
++	_, _ = shi.do(http.MethodPost, "/v1/mandates", signViaPreview(t, shi, weekly(1)))
++	other := signViaPreview(t, shi, weekly(2))
++	rec, out = shi.do(http.MethodPost, "/v1/mandates/man_other001/versions", other)
++	if rec.Code != http.StatusBadRequest || out["error"] != "id_mismatch" {
++		t.Fatalf("id mismatch: %d %v", rec.Code, out)
++	}
++	rec, out = shi.do(http.MethodPost, "/v1/mandates/man_weekly01/versions", signViaPreview(t, shi, weekly(3)))
++	if rec.Code != http.StatusConflict || out["error"] != "version_conflict" {
++		t.Fatalf("skipped version: %d %v", rec.Code, out)
++	}
++}
+diff --git a/gateway/internal/domain/mandate.go b/gateway/internal/domain/mandate.go
+index 43ff87a..eab3b7d 100644
+--- a/gateway/internal/domain/mandate.go
++++ b/gateway/internal/domain/mandate.go
+@@ -18,9 +18,10 @@ const MaxMandateWindow = 90 * 24 * time.Hour
+ type MandateStatus string
+ 
+ const (
+-	MandateActive    MandateStatus = "active"
+-	MandateRevoked   MandateStatus = "revoked"
+-	MandateExhausted MandateStatus = "exhausted"
++	MandateActive     MandateStatus = "active"
++	MandateRevoked    MandateStatus = "revoked"
++	MandateExhausted  MandateStatus = "exhausted"
++	MandateSuperseded MandateStatus = "superseded" // a newer signed version replaced it
+ )
+ 
+ var ErrInvalidMandate = errors.New("invalid mandate")
+diff --git a/gateway/internal/mandates/mandates.go b/gateway/internal/mandates/mandates.go
+new file mode 100644
+index 0000000..a7b4fd5
+--- /dev/null
++++ b/gateway/internal/mandates/mandates.go
+@@ -0,0 +1,159 @@
++// Package mandates creates, versions and revokes the spending mandates users
++// sign for their agents. A mandate's terms are only ever accepted together
++// with a valid signature over exactly those terms by the owning user.
++package mandates
++
++import (
++	"context"
++	"crypto/ed25519"
++	"errors"
++	"fmt"
++	"regexp"
++	"time"
++
++	"github.com/shivemn/piegen/gateway/internal/domain"
++)
++
++var (
++	ErrNotFound     = errors.New("mandate not found")
++	ErrUnknownAgent = errors.New("agent not found for this user")
++	ErrBadSignature = errors.New("signature does not match these mandate terms")
++	ErrVersion      = errors.New("mandate version conflict")
++	ErrNotActive    = errors.New("mandate is not active")
++)
++
++var idPattern = regexp.MustCompile(`^man_[A-Za-z0-9_-]{6,64}$`)
++
++// Store persists mandates. Implementations return ErrNotFound and ErrVersion
++// from this package.
++type Store interface {
++	UserPublicKey(ctx context.Context, userID string) (ed25519.PublicKey, error)
++	AgentOwner(ctx context.Context, agentID string) (userID string, err error)
++	Latest(ctx context.Context, id string) (domain.Mandate, error)
++	// Create inserts version 1; ErrVersion if the ID is taken.
++	Create(ctx context.Context, m domain.Mandate) error
++	// Supersede atomically inserts next and marks next.Version-1 superseded;
++	// ErrVersion if next.Version-1 is not the latest version.
++	Supersede(ctx context.Context, next domain.Mandate) error
++	// SetStatus moves (id, version) from one status to another; false if it was not in `from`.
++	SetStatus(ctx context.Context, id string, version int, from, to domain.MandateStatus) (bool, error)
++}
++
++// Service applies the rules.
++type Service struct {
++	Store Store
++	Now   func() time.Time
++}
++
++func (s *Service) now() time.Time {
++	if s.Now != nil {
++		return s.Now()
++	}
++	return time.Now()
++}
++
++// SigningBytes fills in the signer and returns the bytes the user must sign.
++// The dashboard calls this through the API so it never has to rebuild the
++// canonical encoding itself.
++func SigningBytes(userID string, m domain.Mandate) []byte {
++	m.UserID = userID
++	return m.SigningBytes()
++}
++
++// Create accepts version 1 of a new mandate signed by userID.
++func (s *Service) Create(ctx context.Context, userID string, m domain.Mandate) (domain.Mandate, error) {
++	if m.Version != 1 {
++		return domain.Mandate{}, fmt.Errorf("%w: a new mandate starts at version 1", ErrVersion)
++	}
++	m.UserID = userID
++	if err := s.check(ctx, userID, m); err != nil {
++		return domain.Mandate{}, err
++	}
++	m.Status = domain.MandateActive
++	if err := s.Store.Create(ctx, m); err != nil {
++		return domain.Mandate{}, err
++	}
++	return m, nil
++}
++
++// NewVersion replaces the latest version with a newly signed one. The agent
++// cannot change: a mandate for another agent is a new mandate.
++func (s *Service) NewVersion(ctx context.Context, userID string, m domain.Mandate) (domain.Mandate, error) {
++	cur, err := s.Get(ctx, userID, m.ID)
++	if err != nil {
++		return domain.Mandate{}, err
++	}
++	if m.Version != cur.Version+1 {
++		return domain.Mandate{}, fmt.Errorf("%w: latest is v%d, so the next must be v%d", ErrVersion, cur.Version, cur.Version+1)
++	}
++	if m.AgentID != cur.AgentID {
++		return domain.Mandate{}, fmt.Errorf("%w: a new version must keep the same agent", domain.ErrInvalidMandate)
++	}
++	m.UserID = userID
++	if err := s.check(ctx, userID, m); err != nil {
++		return domain.Mandate{}, err
++	}
++	m.Status = domain.MandateActive
++	if err := s.Store.Supersede(ctx, m); err != nil {
++		return domain.Mandate{}, err
++	}
++	return m, nil
++}
++
++// Revoke ends the active version early.
++func (s *Service) Revoke(ctx context.Context, userID, id string) (domain.Mandate, error) {
++	cur, err := s.Get(ctx, userID, id)
++	if err != nil {
++		return domain.Mandate{}, err
++	}
++	ok, err := s.Store.SetStatus(ctx, cur.ID, cur.Version, domain.MandateActive, domain.MandateRevoked)
++	if err != nil {
++		return domain.Mandate{}, err
++	}
++	if !ok {
++		return domain.Mandate{}, fmt.Errorf("%w: it is %s", ErrNotActive, cur.Status)
++	}
++	cur.Status = domain.MandateRevoked
++	return cur, nil
++}
++
++// Get returns the latest version, only to its owner. Another user's mandate
++// is reported as not found, so IDs cannot be probed.
++func (s *Service) Get(ctx context.Context, userID, id string) (domain.Mandate, error) {
++	m, err := s.Store.Latest(ctx, id)
++	if err != nil {
++		return domain.Mandate{}, err
++	}
++	if m.UserID != userID {
++		return domain.Mandate{}, ErrNotFound
++	}
++	return m, nil
++}
++
++// check runs every rule a signed version must pass, cheapest first.
++func (s *Service) check(ctx context.Context, userID string, m domain.Mandate) error {
++	if !idPattern.MatchString(m.ID) {
++		return fmt.Errorf("%w: id must look like man_ followed by 6-64 letters, digits, _ or -", domain.ErrInvalidMandate)
++	}
++	if err := m.Validate(); err != nil {
++		return err
++	}
++	if !m.ValidUntil.After(s.now()) {
++		return fmt.Errorf("%w: valid_until is in the past", domain.ErrInvalidMandate)
++	}
++	owner, err := s.Store.AgentOwner(ctx, m.AgentID)
++	if errors.Is(err, ErrNotFound) || (err == nil && owner != userID) {
++		return ErrUnknownAgent
++	}
++	if err != nil {
++		return err
++	}
++	pub, err := s.Store.UserPublicKey(ctx, userID)
++	if err != nil {
++		return err
++	}
++	if !m.VerifySignature(pub) {
++		return ErrBadSignature
++	}
++	return nil
++}
+diff --git a/gateway/internal/mandates/mandates_test.go b/gateway/internal/mandates/mandates_test.go
+new file mode 100644
+index 0000000..b063f1c
+--- /dev/null
++++ b/gateway/internal/mandates/mandates_test.go
+@@ -0,0 +1,219 @@
++package mandates
++
++import (
++	"context"
++	"crypto/ed25519"
++	"errors"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/shivemn/piegen/gateway/internal/domain"
++)
++
++var now = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
++
++type world struct {
++	svc      *Service
++	store    *MemStore
++	shiKey   ed25519.PrivateKey
++	otherKey ed25519.PrivateKey
++}
++
++func newWorld(t *testing.T) *world {
++	t.Helper()
++	shiPub, shiKey, _ := ed25519.GenerateKey(nil)
++	otherPub, otherKey, _ := ed25519.GenerateKey(nil)
++	st := NewMemStore()
++	st.Users["usr_shi"], st.Users["usr_other"] = shiPub, otherPub
++	st.Agents["agt_shopper"], st.Agents["agt_theirs"] = "usr_shi", "usr_other"
++	return &world{svc: &Service{Store: st, Now: func() time.Time { return now }}, store: st, shiKey: shiKey, otherKey: otherKey}
++}
++
++func terms(version int) domain.Mandate {
++	return domain.Mandate{
++		ID: "man_weekly01", Version: version, AgentID: "agt_shopper", Purpose: "weekly groceries",
++		TotalCap: domain.Rupees(2000), PerTxnCap: domain.Rupees(800), ApprovalThreshold: domain.Rupees(500),
++		AllowedPayees: []string{"grocer@okaxis"}, AllowedCategories: []string{"groceries"},
++		ValidFrom: now, ValidUntil: now.Add(7 * 24 * time.Hour),
++	}
++}
++
++func sign(m domain.Mandate, userID string, key ed25519.PrivateKey) domain.Mandate {
++	m.Signature = ed25519.Sign(key, SigningBytes(userID, m))
++	return m
++}
++
++func TestCreateSignedMandate(t *testing.T) {
++	w := newWorld(t)
++	m, err := w.svc.Create(context.Background(), "usr_shi", sign(terms(1), "usr_shi", w.shiKey))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if m.Status != domain.MandateActive || m.UserID != "usr_shi" {
++		t.Fatalf("got %+v", m)
++	}
++	got, err := w.svc.Get(context.Background(), "usr_shi", "man_weekly01")
++	if err != nil || got.TotalCap != domain.Rupees(2000) {
++		t.Fatalf("Get = %+v %v", got, err)
++	}
++}
++
++// Task 14's done-criterion: an edited mandate fails verification.
++func TestEditedMandateIsRefused(t *testing.T) {
++	edits := map[string]func(*domain.Mandate){
++		"raised total cap":     func(m *domain.Mandate) { m.TotalCap = domain.Rupees(20000) },
++		"added a payee":        func(m *domain.Mandate) { m.AllowedPayees = append(m.AllowedPayees, "refund@scam") },
++		"added a category":     func(m *domain.Mandate) { m.AllowedCategories = append(m.AllowedCategories, "electronics") },
++		"extended the window":  func(m *domain.Mandate) { m.ValidUntil = m.ValidUntil.Add(24 * time.Hour) },
++		"raised approval line": func(m *domain.Mandate) { m.ApprovalThreshold = domain.Rupees(800) },
++		"new purpose":          func(m *domain.Mandate) { m.Purpose = "anything" },
++	}
++	for name, edit := range edits {
++		t.Run(name, func(t *testing.T) {
++			w := newWorld(t)
++			m := sign(terms(1), "usr_shi", w.shiKey)
++			edit(&m) // edited after signing, as a compromised agent or client would
++			if _, err := w.svc.Create(context.Background(), "usr_shi", m); !errors.Is(err, ErrBadSignature) {
++				t.Fatalf("err = %v, want ErrBadSignature", err)
++			}
++			if _, err := w.store.Latest(context.Background(), "man_weekly01"); !errors.Is(err, ErrNotFound) {
++				t.Fatal("nothing may be stored for a refused mandate")
++			}
++		})
++	}
++}
++
++func TestCreateRefusals(t *testing.T) {
++	ctx := context.Background()
++	w := newWorld(t)
++
++	// Signed by someone else, then sent as Shi.
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(terms(1), "usr_shi", w.otherKey)); !errors.Is(err, ErrBadSignature) {
++		t.Errorf("other user's key: %v", err)
++	}
++	// Signed by Shi for himself, then replayed by another user: the signature names the signer.
++	if _, err := w.svc.Create(ctx, "usr_other", sign(terms(1), "usr_shi", w.shiKey)); !errors.Is(err, ErrUnknownAgent) {
++		t.Errorf("replayed by another user: %v", err)
++	}
++	theirAgent := terms(1)
++	theirAgent.AgentID = "agt_theirs"
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(theirAgent, "usr_shi", w.shiKey)); !errors.Is(err, ErrUnknownAgent) {
++		t.Errorf("someone else's agent: %v", err)
++	}
++	v2 := terms(2)
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(v2, "usr_shi", w.shiKey)); !errors.Is(err, ErrVersion) {
++		t.Errorf("starting at v2: %v", err)
++	}
++	expired := terms(1)
++	expired.ValidFrom, expired.ValidUntil = now.Add(-48*time.Hour), now.Add(-time.Hour)
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(expired, "usr_shi", w.shiKey)); !errors.Is(err, domain.ErrInvalidMandate) {
++		t.Errorf("already expired: %v", err)
++	}
++	badID := terms(1)
++	badID.ID = "weekly"
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(badID, "usr_shi", w.shiKey)); !errors.Is(err, domain.ErrInvalidMandate) {
++		t.Errorf("bad id: %v", err)
++	}
++	invalid := terms(1)
++	invalid.PerTxnCap = domain.Rupees(5000)
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(invalid, "usr_shi", w.shiKey)); !errors.Is(err, domain.ErrInvalidMandate) {
++		t.Errorf("per-payment cap above total: %v", err)
++	}
++
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(terms(1), "usr_shi", w.shiKey)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(terms(1), "usr_shi", w.shiKey)); !errors.Is(err, ErrVersion) {
++		t.Errorf("same id twice: %v", err)
++	}
++}
++
++func TestNewVersionSupersedes(t *testing.T) {
++	ctx := context.Background()
++	w := newWorld(t)
++	if _, err := w.svc.Create(ctx, "usr_shi", sign(terms(1), "usr_shi", w.shiKey)); err != nil {
++		t.Fatal(err)
++	}
++
++	v2 := terms(2)
++	v2.TotalCap = domain.Rupees(3000)
++	got, err := w.svc.NewVersion(ctx, "usr_shi", sign(v2, "usr_shi", w.shiKey))
++	if err != nil || got.Version != 2 || got.Status != domain.MandateActive {
++		t.Fatalf("NewVersion = %+v %v", got, err)
++	}
++	latest, _ := w.svc.Get(ctx, "usr_shi", "man_weekly01")
++	if latest.Version != 2 || latest.TotalCap != domain.Rupees(3000) {
++		t.Fatalf("latest = %+v", latest)
++	}
++	if v1 := w.store.versions["man_weekly01"][0]; v1.Status != domain.MandateSuperseded {
++		t.Fatalf("v1 is %s, want superseded", v1.Status)
++	}
++
++	// Skipping, repeating, editing after signing, and changing the agent are refused.
++	if _, err := w.svc.NewVersion(ctx, "usr_shi", sign(terms(4), "usr_shi", w.shiKey)); !errors.Is(err, ErrVersion) {
++		t.Errorf("skipped a version: %v", err)
++	}
++	if _, err := w.svc.NewVersion(ctx, "usr_shi", sign(terms(2), "usr_shi", w.shiKey)); !errors.Is(err, ErrVersion) {
++		t.Errorf("repeated v2: %v", err)
++	}
++	v3 := sign(terms(3), "usr_shi", w.shiKey)
++	v3.PerTxnCap = domain.Rupees(1000)
++	if _, err := w.svc.NewVersion(ctx, "usr_shi", v3); !errors.Is(err, ErrBadSignature) {
++		t.Errorf("edited v3: %v", err)
++	}
++	moved := terms(3)
++	moved.AgentID = "agt_theirs"
++	if _, err := w.svc.NewVersion(ctx, "usr_shi", sign(moved, "usr_shi", w.shiKey)); !errors.Is(err, domain.ErrInvalidMandate) {
++		t.Errorf("changed agent: %v", err)
++	}
++	if _, err := w.svc.NewVersion(ctx, "usr_other", sign(terms(3), "usr_other", w.otherKey)); !errors.Is(err, ErrNotFound) {
++		t.Errorf("another user's mandate: %v", err)
++	}
++}
++
++// Two clients racing to publish v2: exactly one wins.
++func TestConcurrentNewVersionsOneWins(t *testing.T) {
++	ctx := context.Background()
++	w := newWorld(t)
++	_, _ = w.svc.Create(ctx, "usr_shi", sign(terms(1), "usr_shi", w.shiKey))
++
++	var wg sync.WaitGroup
++	var mu sync.Mutex
++	wins := 0
++	for range 20 {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			if _, err := w.svc.NewVersion(ctx, "usr_shi", sign(terms(2), "usr_shi", w.shiKey)); err == nil {
++				mu.Lock()
++				wins++
++				mu.Unlock()
++			}
++		}()
++	}
++	wg.Wait()
++	if wins != 1 || len(w.store.versions["man_weekly01"]) != 2 {
++		t.Fatalf("%d winners, %d versions; want 1 and 2", wins, len(w.store.versions["man_weekly01"]))
++	}
++}
++
++func TestRevoke(t *testing.T) {
++	ctx := context.Background()
++	w := newWorld(t)
++	_, _ = w.svc.Create(ctx, "usr_shi", sign(terms(1), "usr_shi", w.shiKey))
++
++	if _, err := w.svc.Revoke(ctx, "usr_other", "man_weekly01"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("another user revoking: %v", err)
++	}
++	got, err := w.svc.Revoke(ctx, "usr_shi", "man_weekly01")
++	if err != nil || got.Status != domain.MandateRevoked {
++		t.Fatalf("Revoke = %+v %v", got, err)
++	}
++	if _, err := w.svc.Revoke(ctx, "usr_shi", "man_weekly01"); !errors.Is(err, ErrNotActive) {
++		t.Fatalf("revoking twice: %v", err)
++	}
++	if _, err := w.svc.Get(ctx, "usr_other", "man_weekly01"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("another user reading: %v", err)
++	}
++}
+diff --git a/gateway/internal/mandates/memstore.go b/gateway/internal/mandates/memstore.go
+new file mode 100644
+index 0000000..d1e4f20
+--- /dev/null
++++ b/gateway/internal/mandates/memstore.go
+@@ -0,0 +1,96 @@
++package mandates
++
++import (
++	"context"
++	"crypto/ed25519"
++	"slices"
++	"sync"
++
++	"github.com/shivemn/piegen/gateway/internal/domain"
++)
++
++// MemStore is an in-memory Store for tests and local experiments.
++type MemStore struct {
++	mu       sync.Mutex
++	Users    map[string]ed25519.PublicKey
++	Agents   map[string]string // agent -> user
++	versions map[string][]domain.Mandate
++}
++
++func NewMemStore() *MemStore {
++	return &MemStore{Users: map[string]ed25519.PublicKey{}, Agents: map[string]string{}, versions: map[string][]domain.Mandate{}}
++}
++
++func (s *MemStore) UserPublicKey(_ context.Context, userID string) (ed25519.PublicKey, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	k, ok := s.Users[userID]
++	if !ok {
++		return nil, ErrNotFound
++	}
++	return k, nil
++}
++
++func (s *MemStore) AgentOwner(_ context.Context, agentID string) (string, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	u, ok := s.Agents[agentID]
++	if !ok {
++		return "", ErrNotFound
++	}
++	return u, nil
++}
++
++func (s *MemStore) Latest(_ context.Context, id string) (domain.Mandate, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	vs := s.versions[id]
++	if len(vs) == 0 {
++		return domain.Mandate{}, ErrNotFound
++	}
++	return clone(vs[len(vs)-1]), nil
++}
++
++func (s *MemStore) Create(_ context.Context, m domain.Mandate) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if len(s.versions[m.ID]) > 0 {
++		return ErrVersion
++	}
++	s.versions[m.ID] = []domain.Mandate{clone(m)}
++	return nil
++}
++
++func (s *MemStore) Supersede(_ context.Context, next domain.Mandate) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	vs := s.versions[next.ID]
++	if len(vs) == 0 || vs[len(vs)-1].Version != next.Version-1 {
++		return ErrVersion
++	}
++	if vs[len(vs)-1].Status == domain.MandateActive {
++		vs[len(vs)-1].Status = domain.MandateSuperseded
++	}
++	s.versions[next.ID] = append(vs, clone(next))
++	return nil
++}
++
++func (s *MemStore) SetStatus(_ context.Context, id string, version int, from, to domain.MandateStatus) (bool, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for i := range s.versions[id] {
++		v := &s.versions[id][i]
++		if v.Version == version && v.Status == from {
++			v.Status = to
++			return true, nil
++		}
++	}
++	return false, nil
++}
++
++func clone(m domain.Mandate) domain.Mandate {
++	m.AllowedPayees = slices.Clone(m.AllowedPayees)
++	m.AllowedCategories = slices.Clone(m.AllowedCategories)
++	m.Signature = slices.Clone(m.Signature)
++	return m
++}
+diff --git a/gateway/internal/server/server.go b/gateway/internal/server/server.go
+index a2d08ea..386dec8 100644
+--- a/gateway/internal/server/server.go
++++ b/gateway/internal/server/server.go
+@@ -13,9 +13,13 @@ import (
+ // Version is set at build time with -ldflags "-X .../server.Version=...".
+ var Version = "dev"
+ 
+-// Routes returns the gateway's HTTP handler.
+-func Routes() http.Handler {
++// Routes returns the gateway's HTTP handler: health checks, plus the /v1 API
++// when api is not nil.
++func Routes(api http.Handler) http.Handler {
+ 	mux := http.NewServeMux()
++	if api != nil {
++		mux.Handle("/v1/", api)
++	}
+ 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+ 		w.Header().Set("Content-Type", "application/json")
+ 		_, _ = w.Write([]byte(`{"status":"ok","service":"gateway","version":"` + Version + `"}`))
+diff --git a/gateway/internal/server/server_test.go b/gateway/internal/server/server_test.go
+index 5f5f225..d3306e3 100644
+--- a/gateway/internal/server/server_test.go
++++ b/gateway/internal/server/server_test.go
+@@ -14,7 +14,7 @@ import (
+ 
+ func TestHealthz(t *testing.T) {
+ 	rec := httptest.NewRecorder()
+-	Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
++	Routes(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+ 
+ 	if rec.Code != http.StatusOK {
+ 		t.Fatalf("status = %d", rec.Code)
+@@ -40,7 +40,7 @@ func TestRunStopsOnCancel(t *testing.T) {
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	done := make(chan error, 1)
+ 	go func() {
+-		done <- Run(ctx, addr, Routes(), time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
++		done <- Run(ctx, addr, Routes(nil), time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+ 	}()
+ 
+ 	// Wait until it answers, then cancel.
+diff --git a/gateway/internal/store/mandates.go b/gateway/internal/store/mandates.go
+new file mode 100644
+index 0000000..fd85cde
+--- /dev/null
++++ b/gateway/internal/store/mandates.go
+@@ -0,0 +1,152 @@
++package store
++
++import (
++	"context"
++	"crypto/ed25519"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++
++	"github.com/shivemn/piegen/gateway/internal/domain"
++	"github.com/shivemn/piegen/gateway/internal/mandates"
++)
++
++// Mandates implements mandates.Store on Postgres.
++type Mandates struct{ DB *sql.DB }
++
++var _ mandates.Store = Mandates{}
++
++// sqlState reads the Postgres error code from any driver error that exposes
++// it (pgx's *pgconn.PgError does), without importing the driver here.
++func sqlState(err error) string {
++	var se interface{ SQLState() string }
++	if errors.As(err, &se) {
++		return se.SQLState()
++	}
++	return ""
++}
++
++const uniqueViolation = "23505"
++
++func (s Mandates) UserPublicKey(ctx context.Context, userID string) (ed25519.PublicKey, error) {
++	var pub []byte
++	err := s.DB.QueryRowContext(ctx, `SELECT public_key FROM users WHERE id = $1`, userID).Scan(&pub)
++	if errors.Is(err, sql.ErrNoRows) {
++		return nil, mandates.ErrNotFound
++	}
++	return ed25519.PublicKey(pub), err
++}
++
++func (s Mandates) AgentOwner(ctx context.Context, agentID string) (string, error) {
++	var user string
++	err := s.DB.QueryRowContext(ctx, `SELECT user_id FROM agents WHERE id = $1`, agentID).Scan(&user)
++	if errors.Is(err, sql.ErrNoRows) {
++		return "", mandates.ErrNotFound
++	}
++	return user, err
++}
++
++const mandateColumns = `id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
++	approval_threshold_paise, array_to_json(allowed_payees)::text, array_to_json(allowed_categories)::text,
++	valid_from, valid_until, signature, status`
++
++func (s Mandates) Latest(ctx context.Context, id string) (domain.Mandate, error) {
++	row := s.DB.QueryRowContext(ctx, `SELECT `+mandateColumns+` FROM mandates WHERE id = $1 ORDER BY version DESC LIMIT 1`, id)
++	return scanMandate(row)
++}
++
++func scanMandate(row *sql.Row) (domain.Mandate, error) {
++	var m domain.Mandate
++	var payees, cats, status string
++	var total, perTxn, approval int64
++	err := row.Scan(&m.ID, &m.Version, &m.UserID, &m.AgentID, &m.Purpose, &total, &perTxn, &approval,
++		&payees, &cats, &m.ValidFrom, &m.ValidUntil, &m.Signature, &status)
++	if errors.Is(err, sql.ErrNoRows) {
++		return domain.Mandate{}, mandates.ErrNotFound
++	}
++	if err != nil {
++		return domain.Mandate{}, err
++	}
++	m.TotalCap, m.PerTxnCap, m.ApprovalThreshold = domain.Money(total), domain.Money(perTxn), domain.Money(approval)
++	m.Status = domain.MandateStatus(status)
++	if err := json.Unmarshal([]byte(payees), &m.AllowedPayees); err != nil {
++		return domain.Mandate{}, fmt.Errorf("allowed_payees: %w", err)
++	}
++	if err := json.Unmarshal([]byte(cats), &m.AllowedCategories); err != nil {
++		return domain.Mandate{}, fmt.Errorf("allowed_categories: %w", err)
++	}
++	return m, nil
++}
++
++func insertMandate(ctx context.Context, q DBTX, m domain.Mandate) error {
++	payees, _ := json.Marshal(nonNil(m.AllowedPayees))
++	cats, _ := json.Marshal(nonNil(m.AllowedCategories))
++	_, err := q.ExecContext(ctx, `INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise,
++			per_txn_cap_paise, approval_threshold_paise, allowed_payees, allowed_categories,
++			valid_from, valid_until, signature, status)
++		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
++			ARRAY(SELECT jsonb_array_elements_text($9::jsonb)),
++			ARRAY(SELECT jsonb_array_elements_text($10::jsonb)),
++			$11, $12, $13, $14)`,
++		m.ID, m.Version, m.UserID, m.AgentID, m.Purpose, int64(m.TotalCap), int64(m.PerTxnCap),
++		int64(m.ApprovalThreshold), string(payees), string(cats), m.ValidFrom, m.ValidUntil, m.Signature, string(m.Status))
++	if sqlState(err) == uniqueViolation {
++		return mandates.ErrVersion
++	}
++	return err
++}
++
++func (s Mandates) Create(ctx context.Context, m domain.Mandate) error {
++	return insertMandate(ctx, s.DB, m)
++}
++
++// Supersede locks the mandate's rows so two concurrent new versions cannot
++// both pass the "is the latest v(n-1)?" check.
++func (s Mandates) Supersede(ctx context.Context, next domain.Mandate) error {
++	tx, err := s.DB.BeginTx(ctx, nil)
++	if err != nil {
++		return err
++	}
++	defer tx.Rollback() //nolint:errcheck // no-op after Commit
++
++	var latest int
++	err = tx.QueryRowContext(ctx,
++		`SELECT version FROM mandates WHERE id = $1 ORDER BY version DESC LIMIT 1 FOR UPDATE`, next.ID).Scan(&latest)
++	if errors.Is(err, sql.ErrNoRows) {
++		return mandates.ErrNotFound
++	}
++	if err != nil {
++		return err
++	}
++	if latest != next.Version-1 {
++		return mandates.ErrVersion
++	}
++	if _, err := tx.ExecContext(ctx,
++		`UPDATE mandates SET status = 'superseded' WHERE id = $1 AND version = $2 AND status = 'active'`,
++		next.ID, latest); err != nil {
++		return err
++	}
++	if err := insertMandate(ctx, tx, next); err != nil {
++		return err
++	}
++	return tx.Commit()
++}
++
++func (s Mandates) SetStatus(ctx context.Context, id string, version int, from, to domain.MandateStatus) (bool, error) {
++	res, err := s.DB.ExecContext(ctx,
++		`UPDATE mandates SET status = $4 WHERE id = $1 AND version = $2 AND status = $3`,
++		id, version, string(from), string(to))
++	if err != nil {
++		return false, err
++	}
++	n, err := res.RowsAffected()
++	return n == 1, err
++}
++
++func nonNil(s []string) []string {
++	if s == nil {
++		return []string{}
++	}
++	return s
++}
+diff --git a/gateway/internal/store/store_integration_test.go b/gateway/internal/store/store_integration_test.go
+index 6185965..f099ee0 100644
+--- a/gateway/internal/store/store_integration_test.go
++++ b/gateway/internal/store/store_integration_test.go
+@@ -20,6 +20,7 @@ import (
+ 	"github.com/shivemn/piegen/gateway/db"
+ 	"github.com/shivemn/piegen/gateway/internal/auth"
+ 	"github.com/shivemn/piegen/gateway/internal/domain"
++	"github.com/shivemn/piegen/gateway/internal/mandates"
+ )
+ 
+ func openTestDB(t *testing.T) *sql.DB {
+@@ -161,3 +162,58 @@ func TestKeysLookup(t *testing.T) {
+ 		t.Fatalf("unknown: %v", err)
+ 	}
+ }
++
++func TestMandatesStore(t *testing.T) {
++	ctx := context.Background()
++	conn, ms := openTestDB(t), migrations(t)
++	if _, err := Migrate(ctx, conn, ms); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
++	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
++	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
++
++	st := Mandates{DB: conn}
++	from := time.Now().UTC().Truncate(time.Second)
++	m := domain.Mandate{
++		ID: "man_store01", Version: 1, UserID: "usr_1", AgentID: "agt_1", Purpose: "groceries",
++		TotalCap: 200000, PerTxnCap: 80000, ApprovalThreshold: 50000,
++		AllowedPayees: []string{"grocer@okaxis", "o'brien@ybl"}, AllowedCategories: nil,
++		ValidFrom: from, ValidUntil: from.Add(48 * time.Hour), Signature: make([]byte, 64), Status: domain.MandateActive,
++	}
++	if err := st.Create(ctx, m); err != nil {
++		t.Fatal(err)
++	}
++	if err := st.Create(ctx, m); err != mandates.ErrVersion {
++		t.Fatalf("duplicate create: %v", err)
++	}
++	got, err := st.Latest(ctx, "man_store01")
++	if err != nil || len(got.AllowedPayees) != 2 || got.AllowedPayees[1] != "o'brien@ybl" || len(got.AllowedCategories) != 0 ||
++		!got.ValidUntil.Equal(m.ValidUntil) || got.TotalCap != 200000 {
++		t.Fatalf("round trip: %+v %v", got, err)
++	}
++
++	next := m
++	next.Version, next.TotalCap = 2, 300000
++	if err := st.Supersede(ctx, next); err != nil {
++		t.Fatal(err)
++	}
++	if err := st.Supersede(ctx, next); err != mandates.ErrVersion {
++		t.Fatalf("superseding twice: %v", err)
++	}
++	if got, _ := st.Latest(ctx, "man_store01"); got.Version != 2 || got.Status != domain.MandateActive {
++		t.Fatalf("latest after supersede: %+v", got)
++	}
++	if ok, err := st.SetStatus(ctx, "man_store01", 2, domain.MandateActive, domain.MandateRevoked); !ok || err != nil {
++		t.Fatalf("revoke: %v %v", ok, err)
++	}
++	if ok, _ := st.SetStatus(ctx, "man_store01", 2, domain.MandateActive, domain.MandateRevoked); ok {
++		t.Fatal("revoking twice must report false")
++	}
++	if owner, err := st.AgentOwner(ctx, "agt_1"); owner != "usr_1" || err != nil {
++		t.Fatalf("owner: %q %v", owner, err)
++	}
++	if _, err := st.Latest(ctx, "man_nope00"); err != mandates.ErrNotFound {
++		t.Fatalf("missing: %v", err)
++	}
++}

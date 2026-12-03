@@ -176,6 +176,18 @@ func (s *Sim) settleDebit(mandateID string, amount int64) {
 	b.UpdatedAt = s.opts.Now()
 }
 
+// releaseDebit gives a failed debit's hold back to the block. Caller holds s.mu.
+func (s *Sim) releaseDebit(mandateID string, amount int64) {
+	b := s.blocks[mandateID]
+	b.PendingPaise -= amount
+	if b.Status != BlockActive {
+		// The block already ended: the held money goes back to the balance too.
+		s.balances[b.PayerVPA] += amount
+		b.ReleasedPaise += amount
+	}
+	b.UpdatedAt = s.opts.Now()
+}
+
 // refreshBlock expires a block whose time has passed. Caller holds s.mu.
 func (s *Sim) refreshBlock(b *Block) {
 	if b.Status == BlockActive && !s.opts.Now().Before(b.ValidUntil) {
