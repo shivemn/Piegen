@@ -14,7 +14,7 @@ import (
 
 func TestHealthz(t *testing.T) {
 	rec := httptest.NewRecorder()
-	Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	Routes(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
@@ -40,7 +40,7 @@ func TestRunStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, addr, Routes(), time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		done <- Run(ctx, addr, Routes(nil), time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 
 	// Wait until it answers, then cancel.

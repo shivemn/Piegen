@@ -20,6 +20,7 @@ import (
 	"github.com/shivemn/piegen/gateway/db"
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/mandates"
 )
 
 func openTestDB(t *testing.T) *sql.DB {
@@ -159,5 +160,60 @@ func TestKeysLookup(t *testing.T) {
 	}
 	if _, err := k.LookupKey(ctx, "agt_ghost"); err != auth.ErrUnknownKey {
 		t.Fatalf("unknown: %v", err)
+	}
+}
+
+func TestMandatesStore(t *testing.T) {
+	ctx := context.Background()
+	conn, ms := openTestDB(t), migrations(t)
+	if _, err := Migrate(ctx, conn, ms); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = Rollback(context.Background(), conn, ms, len(ms)) })
+	mustExec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
+	mustExec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_1', 'usr_1', 'shopper', decode(repeat('22', 32), 'hex'))`)
+
+	st := Mandates{DB: conn}
+	from := time.Now().UTC().Truncate(time.Second)
+	m := domain.Mandate{
+		ID: "man_store01", Version: 1, UserID: "usr_1", AgentID: "agt_1", Purpose: "groceries",
+		TotalCap: 200000, PerTxnCap: 80000, ApprovalThreshold: 50000,
+		AllowedPayees: []string{"grocer@okaxis", "o'brien@ybl"}, AllowedCategories: nil,
+		ValidFrom: from, ValidUntil: from.Add(48 * time.Hour), Signature: make([]byte, 64), Status: domain.MandateActive,
+	}
+	if err := st.Create(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Create(ctx, m); err != mandates.ErrVersion {
+		t.Fatalf("duplicate create: %v", err)
+	}
+	got, err := st.Latest(ctx, "man_store01")
+	if err != nil || len(got.AllowedPayees) != 2 || got.AllowedPayees[1] != "o'brien@ybl" || len(got.AllowedCategories) != 0 ||
+		!got.ValidUntil.Equal(m.ValidUntil) || got.TotalCap != 200000 {
+		t.Fatalf("round trip: %+v %v", got, err)
+	}
+
+	next := m
+	next.Version, next.TotalCap = 2, 300000
+	if err := st.Supersede(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Supersede(ctx, next); err != mandates.ErrVersion {
+		t.Fatalf("superseding twice: %v", err)
+	}
+	if got, _ := st.Latest(ctx, "man_store01"); got.Version != 2 || got.Status != domain.MandateActive {
+		t.Fatalf("latest after supersede: %+v", got)
+	}
+	if ok, err := st.SetStatus(ctx, "man_store01", 2, domain.MandateActive, domain.MandateRevoked); !ok || err != nil {
+		t.Fatalf("revoke: %v %v", ok, err)
+	}
+	if ok, _ := st.SetStatus(ctx, "man_store01", 2, domain.MandateActive, domain.MandateRevoked); ok {
+		t.Fatal("revoking twice must report false")
+	}
+	if owner, err := st.AgentOwner(ctx, "agt_1"); owner != "usr_1" || err != nil {
+		t.Fatalf("owner: %q %v", owner, err)
+	}
+	if _, err := st.Latest(ctx, "man_nope00"); err != mandates.ErrNotFound {
+		t.Fatalf("missing: %v", err)
 	}
 }

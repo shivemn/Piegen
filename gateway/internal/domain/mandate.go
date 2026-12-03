@@ -18,9 +18,10 @@ const MaxMandateWindow = 90 * 24 * time.Hour
 type MandateStatus string
 
 const (
-	MandateActive    MandateStatus = "active"
-	MandateRevoked   MandateStatus = "revoked"
-	MandateExhausted MandateStatus = "exhausted"
+	MandateActive     MandateStatus = "active"
+	MandateRevoked    MandateStatus = "revoked"
+	MandateExhausted  MandateStatus = "exhausted"
+	MandateSuperseded MandateStatus = "superseded" // a newer signed version replaced it
 )
 
 var ErrInvalidMandate = errors.New("invalid mandate")

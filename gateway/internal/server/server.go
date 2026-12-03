@@ -13,9 +13,13 @@ import (
 // Version is set at build time with -ldflags "-X .../server.Version=...".
 var Version = "dev"
 
-// Routes returns the gateway's HTTP handler.
-func Routes() http.Handler {
+// Routes returns the gateway's HTTP handler: health checks, plus the /v1 API
+// when api is not nil.
+func Routes(api http.Handler) http.Handler {
 	mux := http.NewServeMux()
+	if api != nil {
+		mux.Handle("/v1/", api)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok","service":"gateway","version":"` + Version + `"}`))
