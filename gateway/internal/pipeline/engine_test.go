@@ -15,7 +15,7 @@ var (
 )
 
 // newPolicy returns the real embedded policy, compiled once for all tests.
-func newPolicy(t *testing.T) Policy {
+func newPolicy(t testing.TB) Policy {
 	t.Helper()
 	engineOnce.Do(func() { engine, engineErr = policy.New(context.Background()) })
 	if engineErr != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -90,12 +91,16 @@ func (r *recorder) Decision(_ context.Context, id string) (domain.Decision, erro
 
 // Agent agt_a holds mandate man_1: ₹10,000 total, ₹800 a payment, approval
 // above ₹500, grocer@okaxis or anything in "groceries", valid for a week.
-func fixture(t *testing.T) (*Pipeline, *budget.Budgets, *recorder, *scorer) {
+func fixture(t testing.TB) (*Pipeline, *budget.Budgets, *recorder, *scorer) {
 	t.Helper()
 	m := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: m.Addr()})
+	return fixtureOn(t, redis.NewClient(&redis.Options{Addr: m.Addr()}), budget.Config{RateLimit: 5})
+}
+
+func fixtureOn(t testing.TB, rdb *redis.Client, cfg budget.Config) (*Pipeline, *budget.Budgets, *recorder, *scorer) {
+	t.Helper()
 	t.Cleanup(func() { rdb.Close() })
-	b := budget.New(rdb, budget.Config{RateLimit: 5})
+	b := budget.New(rdb, cfg)
 	b.Now = func() time.Time { return now }
 
 	man := domain.Mandate{
@@ -353,3 +358,32 @@ func TestConcurrentRetriesDecideOnce(t *testing.T) {
 }
 
 var _ Policy = (*policy.Engine)(nil)
+
+// The whole decision with an in-memory recorder. Against miniredis the
+// budget step is slow (its Lua is interpreted in Go); set
+// PIEGEN_TEST_REDIS_URL for real numbers, or use cmd/piegen-bench.
+func BenchmarkDecide(b *testing.B) {
+	opt := &redis.Options{Addr: miniredis.RunT(b).Addr()}
+	if url := os.Getenv("PIEGEN_TEST_REDIS_URL"); url != "" {
+		var err error
+		if opt, err = redis.ParseURL(url); err != nil {
+			b.Fatal(err)
+		}
+	}
+	rdb := redis.NewClient(opt)
+	rdb.FlushDB(ctx)
+	p, _, _, _ := fixtureOn(b, rdb, budget.Config{RateLimit: 1 << 30})
+	m := p.Mandates.(mandates)["man_1/1"]
+	m.TotalCap = budget.MaxAmount
+	p.Mandates.(mandates)["man_1/1"] = m
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		i++
+		r := grocer(100)
+		r.ID, r.IdempotencyKey = fmt.Sprint("int_b", i), fmt.Sprint("kb", i)
+		if _, err := p.Decide(ctx, r); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

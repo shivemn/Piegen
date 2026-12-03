@@ -66,6 +66,14 @@ curl localhost:8080/v1/ledger/verify                 # recomputes the whole hash
 
 The `Makefile` wraps these (`make test`, `make up`, `make help`). On Windows, run `make` from Git Bash or WSL, or copy the commands above into PowerShell.
 
+## Performance
+
+How long the gateway takes to decide a payment, step by step: policy (embedded OPA), budget hold (one Redis Lua call), risk score (one Redis Lua call) and recording the decision. The table is written by `go run ./gateway/cmd/piegen-bench -postgres -readme README.md`.
+
+<!-- bench:start -->
+Not measured yet.
+<!-- bench:end -->
+
 ## Repository
 
 ```
