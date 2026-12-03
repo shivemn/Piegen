@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 # Fetch whatever Go version go.mod asks for (the image defaults to "local").
 ENV GOTOOLCHAIN=auto
 WORKDIR /src
