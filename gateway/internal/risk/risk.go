@@ -1,6 +1,8 @@
 // Package risk scores how unusual a payment is for the agent making it.
-// The pipeline depends only on the Scorer interface; the rule-based and
-// model scorers arrive in phase D, and Detektive can plug in beside them.
+// The pipeline depends only on the Scorer interface. Which scorer runs is
+// configuration (see FromConfig): the LightGBM model with the rules for
+// reasons, the rules alone, a fixed stub, or none; and a payee-risk scorer
+// such as Detektive can run beside any of them (see WithPayee).
 package risk
 
 import (
@@ -30,7 +32,7 @@ type Scorer interface {
 	Score(ctx context.Context, in Input) (Score, error)
 }
 
-// None scores every payment 0. It stands in until the real scorers exist.
+// None scores every payment 0.
 type None struct{}
 
 func (None) Score(context.Context, Input) (Score, error) { return Score{ModelVersion: "none"}, nil }

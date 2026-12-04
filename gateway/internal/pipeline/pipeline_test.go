@@ -387,3 +387,23 @@ func BenchmarkDecide(b *testing.B) {
 		}
 	}
 }
+
+// Task 27's bar: a stub scorer swapped in by configuration alone changes
+// the outcome, with nothing else touched.
+func TestScorerChosenByConfig(t *testing.T) {
+	for cfg, want := range map[string]domain.Verdict{
+		"none": domain.VerdictAllow, "fixed:50": domain.VerdictRequireApproval, "fixed:90": domain.VerdictDeny,
+	} {
+		p, _, _, _ := fixture(t)
+		s, _, err := risk.FromConfig(risk.Config{Scorer: cfg}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Risk = s
+		res, err := p.Decide(ctx, grocer(100))
+		if err != nil || res.Decision.Verdict != want || res.Decision.ModelVersion != map[string]string{
+			"none": "none", "fixed:50": "fixed-50", "fixed:90": "fixed-90"}[cfg] {
+			t.Fatalf("%s: %+v %v", cfg, res.Decision, err)
+		}
+	}
+}

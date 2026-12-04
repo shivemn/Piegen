@@ -10,6 +10,8 @@
 //	PIEGEN_PAYER_VPA      the account payments leave from (default user@piegen, the simulator's demo payer)
 //	PIEGEN_RECEIPT_KEY    base64 Ed25519 seed that signs receipts (piegen-keygen's private_seed);
 //	                      without it a throwaway key is used and old receipts stop verifying on restart
+//	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
+//	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
 //	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
 //	PIEGEN_MIGRATE        "false" to skip applying migrations at start (default true)
 package main
@@ -101,13 +103,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 
 		budgets := budget.New(rdb, budget.Config{})
 		features := risk.RedisFeatures{Client: rdb}
-		var scorer risk.Scorer = risk.Rules{Store: features}
-		if trees, err := risk.LoadModel(); err != nil {
-			log.Error("risk model failed to load; scoring with the rules alone", "err", err)
-		} else {
-			scorer = risk.Model{Store: features, Trees: trees}
-			log.Info("risk model loaded", "version", trees.Version(), "trees", trees.Trees())
+		scorer, desc, err := risk.FromConfig(risk.Config{
+			Scorer: os.Getenv("PIEGEN_RISK_SCORER"), Payee: os.Getenv("PIEGEN_PAYEE_RISK"),
+		}, features)
+		if err != nil {
+			return err
 		}
+		log.Info("risk scoring", "scorer", desc)
 		decider := &pipeline.Pipeline{
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
 			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn}, Log: log,

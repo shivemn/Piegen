@@ -10,3 +10,4 @@ Short notes on choices that are hard to reverse, so the reasoning survives. A ne
 | [4](0004-valkey-for-hot-state.md) | Valkey for budgets and hot state | accepted |
 | [5](0005-web-push-for-approvals.md) | Web push for approvals | accepted |
 | [6](0006-plain-sql-and-a-built-in-migrator.md) | Plain SQL with database/sql, and a built-in migrator | accepted |
+| [7](0007-pluggable-risk-scoring.md) | Risk scorers chosen by configuration; payee risk as a parallel second opinion | accepted |

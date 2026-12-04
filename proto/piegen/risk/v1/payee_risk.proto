@@ -1,0 +1,50 @@
+// The contract between the Piegen gateway and a payee-risk scorer such as
+// Detektive. The gateway is the client; the scorer is the server.
+//
+// One question per call: how likely is this payee (a UPI VPA) to be a mule
+// account? The gateway asks on every payment that reaches risk scoring, in
+// parallel with its own agent-behaviour score, with a 20 ms deadline. A
+// payment's risk is the higher of the two scores.
+//
+// If the scorer misses the deadline or returns an error, the gateway treats
+// payee risk as unknown: payments above a configured amount then go to a
+// human, smaller ones proceed on the agent score alone. A scorer outage
+// therefore never blocks payments outright and never slows the hot path by
+// more than the deadline.
+//
+// Gateway side: gateway/internal/risk/payee.go (PayeeScorer, WithPayee).
+syntax = "proto3";
+
+package piegen.risk.v1;
+
+option go_package = "github.com/shivemn/piegen/gateway/internal/risk/riskpb;riskpb";
+
+service PayeeRisk {
+  // ScorePayee must answer within the caller's deadline (20 ms). It must be
+  // safe to call more than once for the same request.
+  rpc ScorePayee(ScorePayeeRequest) returns (ScorePayeeResponse);
+}
+
+message ScorePayeeRequest {
+  // The payee's VPA, lower case, e.g. "shop042@okaxis".
+  string payee_vpa = 1;
+  // The payment amount in paise (1 rupee = 100 paise).
+  int64 amount_paise = 2;
+  // The paying agent's id. Opaque; a scorer may use it to count distinct
+  // payers per payee, never to identify a person.
+  string agent_id = 3;
+  // The gateway's payment intent id, for tracing and idempotency.
+  string intent_id = 4;
+}
+
+message ScorePayeeResponse {
+  // 0 (no concern) to 100 (almost certainly a mule account). An unseen VPA
+  // is not in itself suspicious: score what the evidence supports.
+  int32 risk = 1;
+  // Short machine-readable codes for what raised the score, most serious
+  // first, e.g. "many_new_payers_24h", "rapid_pass_through".
+  repeated string reasons = 2;
+  // Names the model or rule set that produced the score; stored with the
+  // gateway's decision, so it must change whenever scoring changes.
+  string model_version = 3;
+}

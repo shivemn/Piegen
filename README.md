@@ -99,6 +99,7 @@ redteam/        attack scenarios
 loadtest/       k6 scripts
 deploy/         docker compose, deployment config
 scripts/        receipt verifier (Python)
+proto/          gRPC contracts (payee risk, for Detektive)
 docs/           design, ADRs, diagrams
 ```
 
@@ -110,7 +111,7 @@ docs/           design, ADRs, diagrams
 | A | Database, ledger, outbox | 5-7 | done |
 | B | UPI simulator | 8-12 | done |
 | C | Gateway core | 13-22 | done |
-| D | Risk scoring | 23-27 | 23-26 done |
+| D | Risk scoring | 23-27 | done |
 | E | Approvals and undo | 28-32 | |
 | F | MCP server, demo agent, red team | 33-38 | |
 | G | Dashboard | 39-43 | |
