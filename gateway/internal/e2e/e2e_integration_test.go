@@ -50,10 +50,12 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/payments"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
+	"github.com/shivemn/piegen/gateway/internal/push"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/store"
+	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
 
 const webhookSecret = "e2e-webhook-secret-0123"
@@ -66,6 +68,7 @@ type env struct {
 	decider  *pipeline.Pipeline
 	payments *payments.Service
 	rail     *railSwitches // nil with a live simulator
+	pushes   *pushService
 	gateway  *httptest.Server
 	agentID  string
 	key      ed25519.PrivateKey
@@ -143,6 +146,11 @@ func setup(t *testing.T) *env {
 	svc := &payments.Service{Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn},
 		Budget: budgets, PayerVPA: "user@piegen"}
 	webhook.Apply = svc.Apply
+	approvalsSvc := &approvals.Service{Store: store.Approvals{DB: conn}, Payments: svc, Budget: budgets}
+	vapid, _, _ := webpush.GenerateVAPID()
+	e.pushes = newPushService(t)
+	pushSvc := &push.Service{Store: store.Push{DB: conn}, Approvals: approvalsSvc, PublicURL: "http://piegen.test",
+		Sender: &webpush.Sender{VAPID: vapid, Subject: "mailto:test@piegen.test", Hosts: []string{"127.0.0.1"}}}
 	e.payments = svc
 	e.decider = &pipeline.Pipeline{Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
 		Budget: budgets, Risk: risk.None{}, Recorder: store.Decisions{DB: conn}}
@@ -154,7 +162,9 @@ func setup(t *testing.T) *env {
 		Payments:    svc,
 		RailWebhook: webhook,
 		Receipts:    signer,
-		Approvals:   &approvals.Service{Store: store.Approvals{DB: conn}, Payments: svc, Budget: budgets},
+		Approvals:   approvalsSvc,
+		Push:        pushSvc,
+		PushKey:     vapid.PublicKey(),
 		Ledger:      store.Ledger{DB: conn},
 	})
 	gw.Start()

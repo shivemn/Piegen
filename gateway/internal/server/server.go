@@ -15,10 +15,15 @@ var Version = "dev"
 
 // Routes returns the gateway's HTTP handler: health checks, plus the /v1 API
 // when api is not nil.
-func Routes(api http.Handler) http.Handler {
+func Routes(api http.Handler, pages ...http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	if api != nil {
 		mux.Handle("/v1/", api)
+	}
+	for _, p := range pages { // the browser pages: approval, pairing, service worker
+		for _, prefix := range []string{"/approve/", "/push/", "/sw.js", "/static/"} {
+			mux.Handle(prefix, p)
+		}
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

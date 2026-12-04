@@ -1,0 +1,17 @@
+:root { color-scheme: light dark; --ok: #1a7f37; --no: #b42318; --muted: #6b7280; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; place-items: center; min-height: 100vh; padding: 16px; }
+main { width: 100%; max-width: 420px; }
+h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 4px; }
+.amount { font-size: 2.2rem; font-weight: 700; margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+.payee { font-size: 1.05rem; margin: 0 0 16px; }
+.muted { color: var(--muted); font-size: 0.9rem; }
+ul { padding-left: 20px; margin: 8px 0 16px; }
+.buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 20px; }
+button { font: inherit; font-weight: 600; padding: 14px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; }
+button.approve { background: var(--ok); color: white; }
+button.deny { background: transparent; border-color: var(--no); color: var(--no); }
+button.wide { grid-column: 1 / -1; background: #111827; color: white; }
+button:disabled { opacity: 0.5; cursor: default; }
+.result { margin-top: 20px; padding: 12px; border-radius: 10px; background: color-mix(in srgb, currentColor 8%, transparent); }
+[hidden] { display: none !important; }

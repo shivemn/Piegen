@@ -19,8 +19,10 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
+	"github.com/shivemn/piegen/gateway/internal/push"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/store"
+	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
 
 // Deps are the services behind the API.
@@ -34,6 +36,8 @@ type Deps struct {
 	// by its own HMAC signature, not by request signing.
 	RailWebhook http.Handler
 	Approvals   *approvals.Service // optional: the user's approval inbox
+	Push        *push.Service      // optional: approval requests by web push
+	PushKey     []byte             // the VAPID public key browsers subscribe with
 	Receipts    *receipt.Signer    // optional: signs receipts
 	Ledger      Ledger             // optional: receipts' ledger rows and /v1/ledger/verify
 	Log         *slog.Logger
@@ -70,6 +74,11 @@ type Decider interface {
 //	GET  /v1/approvals/{id}           user  one approval, with the decision's reasons
 //	POST /v1/approvals/{id}/approve   user  let it go ahead (sent to the rail)
 //	POST /v1/approvals/{id}/deny      user  refuse it (hold released)
+//	POST /v1/push/pairings            user  a one-time link that subscribes a browser to approval requests
+//	GET  /v1/push/key                 open  the VAPID public key for PushManager.subscribe
+//	POST /v1/push/subscriptions       code  save a browser's subscription (pairing code in the body)
+//	GET  /v1/approval-links/{id}      token what a notification's link would decide (token not used up)
+//	POST /v1/approval-links/{id}/approve|deny  token  decide; the token works once
 //	GET  /v1/receipts/key             open  the public key receipts are signed with
 //	GET  /v1/ledger/verify            open  recompute the ledger's hash chain
 //	POST /v1/rail/webhooks            rail  payment results (HMAC-signed by the rail)
@@ -116,6 +125,16 @@ func Handler(d Deps) http.Handler {
 			rec = res.Record
 			out = intentToJSON(rec)
 			out.Decision = decisionToJSON(res.Decision)
+			if res.Fresh && rec.State == domain.StatePendingApproval && d.Push != nil {
+				// Ask the user without making the agent wait for push services.
+				go func(id string) {
+					ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
+					defer cancel()
+					if _, err := d.Push.Notify(ctx, id); err != nil {
+						d.log().Warn("approval push failed", "intent", id, "err", err)
+					}
+				}(rec.ID)
+			}
 		}
 		if d.Payments != nil && rec.State == domain.StateAuthorised {
 			// Send it now; if the rail is slow or down the payment waits in
@@ -232,6 +251,81 @@ func Handler(d Deps) http.Handler {
 		}
 		mux.Handle("POST /v1/approvals/{id}/approve", decide(true))
 		mux.Handle("POST /v1/approvals/{id}/deny", decide(false))
+	}
+	if d.Approvals != nil {
+		token := func(r *http.Request) string { return r.Header.Get("Piegen-Approval-Token") }
+		mux.HandleFunc("GET /v1/approval-links/{id}", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			v, err := d.Approvals.ViewWithToken(r.Context(), r.PathValue("id"), token(r))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, approvalToJSON(v))
+		})
+		link := func(approve bool) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				act := d.Approvals.DenyWithToken
+				if approve {
+					act = d.Approvals.ApproveWithToken
+				}
+				rec, err := act(r.Context(), r.PathValue("id"), token(r))
+				if err != nil {
+					writeErr(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, intentToJSON(rec))
+			}
+		}
+		mux.HandleFunc("POST /v1/approval-links/{id}/approve", link(true))
+		mux.HandleFunc("POST /v1/approval-links/{id}/deny", link(false))
+	}
+	if d.Push != nil {
+		mux.Handle("POST /v1/push/pairings", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			url, expires, err := d.Push.Pair(r.Context(), p.ID)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{"url": url, "expires_at": expires.UTC()})
+		}))
+		mux.HandleFunc("GET /v1/push/key", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			writeJSON(w, http.StatusOK, map[string]string{"public_key": webpush.B64.EncodeToString(d.PushKey)})
+		})
+		mux.HandleFunc("POST /v1/push/subscriptions", func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Code         string `json:"code"`
+				Subscription struct {
+					Endpoint string `json:"endpoint"`
+					Keys     struct {
+						P256dh string `json:"p256dh"`
+						Auth   string `json:"auth"`
+					} `json:"keys"`
+				} `json:"subscription"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
+				writeJSON(w, http.StatusBadRequest, errBody("bad_request", "send {code, subscription}"))
+				return
+			}
+			p256dh, err1 := webpush.B64.DecodeString(strings.TrimRight(body.Subscription.Keys.P256dh, "="))
+			authKey, err2 := webpush.B64.DecodeString(strings.TrimRight(body.Subscription.Keys.Auth, "="))
+			if err1 != nil || err2 != nil {
+				writeJSON(w, http.StatusUnprocessableEntity, errBody("invalid_subscription", "keys must be base64url"))
+				return
+			}
+			err := d.Push.Subscribe(r.Context(), body.Code, webpush.Subscription{
+				Endpoint: body.Subscription.Endpoint, P256dh: p256dh, Auth: authKey}, r.UserAgent())
+			switch {
+			case errors.Is(err, push.ErrBadCode):
+				writeJSON(w, http.StatusForbidden, errBody("pairing_invalid", "this link was used or has expired; ask for a new one"))
+			case err != nil:
+				writeJSON(w, http.StatusUnprocessableEntity, errBody("invalid_subscription", err.Error()))
+			default:
+				writeJSON(w, http.StatusCreated, map[string]bool{"subscribed": true})
+			}
+		})
 	}
 	if d.Ledger != nil {
 		mux.HandleFunc("GET /v1/ledger/verify", func(w http.ResponseWriter, r *http.Request) {
@@ -485,6 +579,12 @@ func writeErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, errBody("not_found", "no such approval"))
 	case errors.Is(err, approvals.ErrDecided):
 		writeJSON(w, http.StatusConflict, errBody("already_decided", err.Error()))
+	case errors.Is(err, approvals.ErrTokenUnknown):
+		writeJSON(w, http.StatusNotFound, errBody("link_unknown", "this link is not valid"))
+	case errors.Is(err, approvals.ErrTokenUsed):
+		writeJSON(w, http.StatusConflict, errBody("link_used", "this link was already used"))
+	case errors.Is(err, approvals.ErrTokenExpired):
+		writeJSON(w, http.StatusGone, errBody("link_expired", "this link expired; the payment did not go ahead"))
 	case errors.Is(err, approvals.ErrExpired):
 		writeJSON(w, http.StatusGone, errBody("approval_expired", "this approval expired; the payment did not go ahead"))
 	case errors.Is(err, mandates.ErrNotActive):

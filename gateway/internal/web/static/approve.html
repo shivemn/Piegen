@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approve payment · Piegen</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/approve.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>An agent wants to pay</h1>
+  <div id="loading" class="muted">Loading…</div>
+  <section id="details" hidden>
+    <p class="amount" id="amount"></p>
+    <p class="payee">to <strong id="payee"></strong></p>
+    <p class="muted" id="who"></p>
+    <p class="muted">Why it needs you:</p>
+    <ul id="reasons"></ul>
+    <p class="muted" id="expiry"></p>
+    <div class="buttons" id="buttons">
+      <button class="approve" id="approve">Approve</button>
+      <button class="deny" id="deny">Deny</button>
+    </div>
+  </section>
+  <p class="result" id="result" hidden></p>
+</main>
+</body>
+</html>

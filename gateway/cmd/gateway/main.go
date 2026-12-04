@@ -11,6 +11,10 @@
 //	PIEGEN_RECEIPT_KEY    base64 Ed25519 seed that signs receipts (piegen-keygen's private_seed);
 //	                      without it a throwaway key is used and old receipts stop verifying on restart
 //	PIEGEN_APPROVAL_TTL   how long a parked payment waits for its user (default 10m; under the 15m budget hold)
+//	PIEGEN_PUBLIC_URL     where browsers reach the gateway, for approval links (default http://localhost:8080)
+//	PIEGEN_VAPID_PRIVATE_KEY  web push key (piegen-keygen -vapid); without it a throwaway key is used
+//	                      and paired browsers stop getting pushes after a restart
+//	PIEGEN_VAPID_SUBJECT  contact the push services can reach (default https://github.com/shivemn/piegen)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
 //	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
@@ -44,12 +48,15 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/payments"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
+	"github.com/shivemn/piegen/gateway/internal/push"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/reconcile"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/server"
 	"github.com/shivemn/piegen/gateway/internal/store"
+	"github.com/shivemn/piegen/gateway/internal/web"
+	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
 
 func main() {
@@ -133,7 +140,17 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return err
 		}
 		deps.Approvals = &approvals.Service{Store: store.Approvals{DB: conn}, Budget: budgets, Log: log}
-		rec := &reconcile.Reconciler{Store: store.Reconcile{DB: conn}, Decider: decider, Budget: budgets,
+		vapid, err := vapidKey(log)
+		if err != nil {
+			return err
+		}
+		deps.PushKey = vapid.PublicKey()
+		deps.Push = &push.Service{
+			Store: store.Push{DB: conn}, Approvals: deps.Approvals, Log: log,
+			Sender:    &webpush.Sender{VAPID: vapid, Subject: envOr("PIEGEN_VAPID_SUBJECT", "https://github.com/shivemn/piegen")},
+			PublicURL: envOr("PIEGEN_PUBLIC_URL", "http://localhost:8080"),
+		}
+		rec := &reconcile.Reconciler{Store: store.Reconcile{DB: conn}, Decider: decider, Budget: budgets, Notifier: deps.Push,
 			HoldTTL: budgets.HoldTTL(), Log: log}
 		if railURL := os.Getenv("PIEGEN_RAIL_URL"); railURL != "" {
 			secret := os.Getenv("PIEGEN_WEBHOOK_SECRET")
@@ -165,7 +182,21 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Warn("PIEGEN_DATABASE_URL is not set: serving /healthz only")
 	}
 
-	return server.Run(ctx, addr, server.Routes(apiHandler), 10*time.Second, log)
+	return server.Run(ctx, addr, server.Routes(apiHandler, web.Handler()), 10*time.Second, log)
+}
+
+// vapidKey loads PIEGEN_VAPID_PRIVATE_KEY, or makes a throwaway key for local runs.
+func vapidKey(log *slog.Logger) (*webpush.VAPID, error) {
+	if v := os.Getenv("PIEGEN_VAPID_PRIVATE_KEY"); v != "" {
+		scalar, err := webpush.B64.DecodeString(v)
+		if err != nil {
+			return nil, fmt.Errorf("PIEGEN_VAPID_PRIVATE_KEY: %w", err)
+		}
+		return webpush.NewVAPID(scalar)
+	}
+	log.Warn("PIEGEN_VAPID_PRIVATE_KEY is not set: web push uses a throwaway key until restart")
+	v, _, err := webpush.GenerateVAPID()
+	return v, err
 }
 
 // receiptSigner loads PIEGEN_RECEIPT_KEY, or makes a throwaway key for local runs.

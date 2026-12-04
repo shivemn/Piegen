@@ -70,6 +70,10 @@ type Reconciler struct {
 	Decider  Decider
 	Payments Payments // nil when no rail is configured
 	Budget   Budget
+	// Notifier, if set, asks the user when a payment this run decided needs approval.
+	Notifier interface {
+		Notify(ctx context.Context, intentID string) (int, error)
+	}
 
 	Grace             time.Duration // leave fresh work to the request path (default 30 s)
 	PendingCheckAfter time.Duration // submitted this long without an answer -> pending_check (default 2 min)
@@ -123,6 +127,11 @@ func (r *Reconciler) RunOnce(ctx context.Context) Report {
 			continue
 		}
 		rep.Decided++
+		if r.Notifier != nil && res.Fresh && res.Record.State == domain.StatePendingApproval {
+			if _, err := r.Notifier.Notify(ctx, rec.ID); err != nil {
+				fail("notify", rec.ID, err)
+			}
+		}
 		if r.Payments != nil && res.Record.State == domain.StateAuthorised {
 			if _, err := r.Payments.Submit(ctx, res.Record); err != nil {
 				fail("submit", rec.ID, err)

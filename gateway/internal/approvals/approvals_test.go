@@ -32,6 +32,15 @@ func (f *fakeStore) Decide(_ context.Context, _, id string, approve bool, via st
 	return intents.Record{Intent: domain.Intent{ID: id, MandateID: "man_1", State: st}}, nil
 }
 
+func (f *fakeStore) ByIntent(context.Context, string) (View, error)              { return View{}, nil }
+func (f *fakeStore) AddToken(context.Context, string, [32]byte, time.Time) error { return nil }
+func (f *fakeStore) ViewByToken(context.Context, string, [32]byte, time.Time) (View, error) {
+	return View{}, f.err
+}
+func (f *fakeStore) DecideWithToken(ctx context.Context, id string, _ [32]byte, approve bool, at time.Time) (intents.Record, error) {
+	return f.Decide(ctx, "usr_1", id, approve, ViaPush, at)
+}
+
 type fakeRail struct {
 	sent []string
 	err  error
@@ -80,5 +89,22 @@ func TestRefusalsChangeNothing(t *testing.T) {
 		if !errors.Is(err1, refusal) || !errors.Is(err2, refusal) || len(rail.sent)+len(b.released) != 0 {
 			t.Fatalf("%v: %v %v", refusal, err1, err2)
 		}
+	}
+}
+
+func TestTokenPathsDoTheSameAfterwards(t *testing.T) {
+	rail, b := &fakeRail{}, &fakeBudget{}
+	s := &Service{Store: &fakeStore{}, Payments: rail, Budget: b}
+	if rec, err := s.ApproveWithToken(ctx, "int_a", "tok"); err != nil || rec.State != domain.StateSubmitted {
+		t.Fatalf("approve: %+v %v", rec, err)
+	}
+	if rec, err := s.DenyWithToken(ctx, "int_b", "tok"); err != nil || rec.State != domain.StateDenied {
+		t.Fatalf("deny: %+v %v", rec, err)
+	}
+	if len(rail.sent) != 1 || len(b.released) != 1 {
+		t.Fatalf("sent %v released %v", rail.sent, b.released)
+	}
+	if HashToken("a") == HashToken("b") {
+		t.Fatal("hash collision")
 	}
 }

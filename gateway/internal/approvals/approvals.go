@@ -5,6 +5,9 @@ package approvals
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"time"
@@ -25,11 +28,17 @@ var (
 	ErrNotFound = errors.New("approvals: not found")
 	ErrDecided  = errors.New("approvals: already decided")
 	ErrExpired  = errors.New("approvals: expired")
+
+	// One-time link tokens (from push notifications).
+	ErrTokenUnknown = errors.New("approvals: no such link")
+	ErrTokenUsed    = errors.New("approvals: link already used")
+	ErrTokenExpired = errors.New("approvals: link expired")
 )
 
 // View is one approval as the user sees it.
 type View struct {
 	IntentID   string
+	UserID     string
 	AgentID    string
 	MandateID  string
 	PayeeVPA   string
@@ -54,6 +63,15 @@ type Store interface {
 	// or denied, with a ledger row, in one transaction. ErrNotFound,
 	// ErrDecided or ErrExpired explain a refusal.
 	Decide(ctx context.Context, userID, intentID string, approve bool, via string, at time.Time) (intents.Record, error)
+
+	// ByIntent returns any approval, for the gateway itself (sending pushes).
+	ByIntent(ctx context.Context, intentID string) (View, error)
+	// AddToken stores a one-time link token's hash for an approval.
+	AddToken(ctx context.Context, intentID string, tokenHash [32]byte, expires time.Time) error
+	// ViewByToken returns the approval a link opens, without using the link.
+	ViewByToken(ctx context.Context, intentID string, tokenHash [32]byte, now time.Time) (View, error)
+	// DecideWithToken uses the link and decides, in one transaction.
+	DecideWithToken(ctx context.Context, intentID string, tokenHash [32]byte, approve bool, at time.Time) (intents.Record, error)
 }
 
 // Submitter sends an approved payment to the rail.
@@ -77,10 +95,67 @@ type Service struct {
 
 // Approve lets the payment go ahead and sends it to the rail.
 func (s *Service) Approve(ctx context.Context, userID, intentID, via string) (intents.Record, error) {
-	rec, err := s.Store.Decide(ctx, userID, intentID, true, via, s.now())
-	if err != nil {
-		return intents.Record{}, err
+	return s.approved(ctx, intentID)(s.Store.Decide(ctx, userID, intentID, true, via, s.now()))
+}
+
+// Deny refuses the payment and frees its hold.
+func (s *Service) Deny(ctx context.Context, userID, intentID, via string) (intents.Record, error) {
+	return s.denied(ctx, intentID)(s.Store.Decide(ctx, userID, intentID, false, via, s.now()))
+}
+
+// ApproveWithToken approves through a one-time link from a notification.
+func (s *Service) ApproveWithToken(ctx context.Context, intentID, token string) (intents.Record, error) {
+	return s.approved(ctx, intentID)(s.Store.DecideWithToken(ctx, intentID, HashToken(token), true, s.now()))
+}
+
+// DenyWithToken denies through a one-time link from a notification.
+func (s *Service) DenyWithToken(ctx context.Context, intentID, token string) (intents.Record, error) {
+	return s.denied(ctx, intentID)(s.Store.DecideWithToken(ctx, intentID, HashToken(token), false, s.now()))
+}
+
+// ViewWithToken shows what a link would decide, without using it.
+func (s *Service) ViewWithToken(ctx context.Context, intentID, token string) (View, error) {
+	return s.Store.ViewByToken(ctx, intentID, HashToken(token), s.now())
+}
+
+// NewToken makes a one-time link token for an approval, valid until the
+// approval expires, and stores its hash. The token itself is returned once
+// and never stored.
+func (s *Service) NewToken(ctx context.Context, v View) (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
 	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	return token, s.Store.AddToken(ctx, v.IntentID, HashToken(token), v.ExpiresAt)
+}
+
+// HashToken is how tokens are stored and looked up.
+func HashToken(token string) [32]byte { return sha256.Sum256([]byte(token)) }
+
+func (s *Service) approved(ctx context.Context, intentID string) func(intents.Record, error) (intents.Record, error) {
+	return func(rec intents.Record, err error) (intents.Record, error) {
+		if err != nil {
+			return intents.Record{}, err
+		}
+		return s.afterApprove(ctx, intentID, rec)
+	}
+}
+
+func (s *Service) denied(ctx context.Context, intentID string) func(intents.Record, error) (intents.Record, error) {
+	return func(rec intents.Record, err error) (intents.Record, error) {
+		if err != nil {
+			return intents.Record{}, err
+		}
+		if _, _, err := s.Budget.Release(ctx, rec.MandateID, rec.ID); err != nil {
+			// The hold expires by itself, and the reconciler repairs the budget.
+			s.log().Warn("release after deny failed", "intent", intentID, "err", err)
+		}
+		return rec, nil
+	}
+}
+
+func (s *Service) afterApprove(ctx context.Context, intentID string, rec intents.Record) (intents.Record, error) {
 	if s.Payments != nil {
 		sent, err := s.Payments.Submit(ctx, rec)
 		if err != nil {
@@ -88,19 +163,6 @@ func (s *Service) Approve(ctx context.Context, userID, intentID, via string) (in
 			return rec, nil
 		}
 		rec = sent
-	}
-	return rec, nil
-}
-
-// Deny refuses the payment and frees its hold.
-func (s *Service) Deny(ctx context.Context, userID, intentID, via string) (intents.Record, error) {
-	rec, err := s.Store.Decide(ctx, userID, intentID, false, via, s.now())
-	if err != nil {
-		return intents.Record{}, err
-	}
-	if _, _, err := s.Budget.Release(ctx, rec.MandateID, rec.ID); err != nil {
-		// The hold expires by itself, and the reconciler repairs the budget.
-		s.log().Warn("release after deny failed", "intent", intentID, "err", err)
 	}
 	return rec, nil
 }

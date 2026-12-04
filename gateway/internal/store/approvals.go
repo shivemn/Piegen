@@ -19,7 +19,7 @@ type Approvals struct{ DB *sql.DB }
 
 var _ approvals.Store = Approvals{}
 
-const approvalView = `SELECT a.intent_id, p.agent_id, p.mandate_id, p.payee_vpa, p.purpose, p.amount_paise,
+const approvalView = `SELECT a.intent_id, a.user_id, p.agent_id, p.mandate_id, p.payee_vpa, p.purpose, p.amount_paise,
 		COALESCE(d.risk_score, 0), COALESCE(array_to_json(d.reasons)::text, '[]'),
 		a.status, a.created_at, a.expires_at, a.decided_at, COALESCE(a.decided_via, '')
 	FROM approvals a
@@ -31,7 +31,7 @@ func scanApproval(row interface{ Scan(...any) error }) (approvals.View, error) {
 	var amount int64
 	var reasons string
 	var decided sql.NullTime
-	err := row.Scan(&v.IntentID, &v.AgentID, &v.MandateID, &v.PayeeVPA, &v.Purpose, &amount, &v.RiskScore, &reasons,
+	err := row.Scan(&v.IntentID, &v.UserID, &v.AgentID, &v.MandateID, &v.PayeeVPA, &v.Purpose, &amount, &v.RiskScore, &reasons,
 		&v.Status, &v.CreatedAt, &v.ExpiresAt, &decided, &v.DecidedVia)
 	if errors.Is(err, sql.ErrNoRows) {
 		return approvals.View{}, approvals.ErrNotFound
@@ -76,16 +76,86 @@ func (s Approvals) Get(ctx context.Context, userID, intentID string) (approvals.
 }
 
 func (s Approvals) Decide(ctx context.Context, userID, intentID string, approve bool, via string, at time.Time) (intents.Record, error) {
-	status, next, ev := "denied", domain.StateDenied, domain.EventDenied
-	if approve {
-		status, next, ev = "approved", domain.StateAuthorised, domain.EventApproved
-	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return intents.Record{}, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	rec, err := decideTx(ctx, tx, userID, intentID, approve, via, at)
+	if err != nil {
+		return intents.Record{}, err
+	}
+	return rec, tx.Commit()
+}
 
+func (s Approvals) ByIntent(ctx context.Context, intentID string) (approvals.View, error) {
+	return scanApproval(s.DB.QueryRowContext(ctx, approvalView+` WHERE a.intent_id = $1`, intentID))
+}
+
+func (s Approvals) AddToken(ctx context.Context, intentID string, tokenHash [32]byte, expires time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO approval_tokens (token_hash, intent_id, expires_at) VALUES ($1, $2, $3)`,
+		tokenHash[:], intentID, expires)
+	return err
+}
+
+// tokenState explains why a token can't be used: unknown (or for another
+// payment), used, or expired.
+func tokenState(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, intentID string, tokenHash [32]byte, now time.Time) error {
+	var used sql.NullTime
+	var expires time.Time
+	err := q.QueryRowContext(ctx, `SELECT used_at, expires_at FROM approval_tokens WHERE token_hash = $1 AND intent_id = $2`,
+		tokenHash[:], intentID).Scan(&used, &expires)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return approvals.ErrTokenUnknown
+	case err != nil:
+		return err
+	case used.Valid:
+		return approvals.ErrTokenUsed
+	case !expires.After(now):
+		return approvals.ErrTokenExpired
+	}
+	return nil
+}
+
+func (s Approvals) ViewByToken(ctx context.Context, intentID string, tokenHash [32]byte, now time.Time) (approvals.View, error) {
+	if err := tokenState(ctx, s.DB, intentID, tokenHash, now); err != nil {
+		return approvals.View{}, err
+	}
+	return s.ByIntent(ctx, intentID)
+}
+
+func (s Approvals) DecideWithToken(ctx context.Context, intentID string, tokenHash [32]byte, approve bool, at time.Time) (intents.Record, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return intents.Record{}, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	var userID string
+	err = tx.QueryRowContext(ctx, `UPDATE approval_tokens t SET used_at = $3 FROM approvals a
+		WHERE t.token_hash = $1 AND t.intent_id = $2 AND t.used_at IS NULL AND t.expires_at > $3 AND a.intent_id = t.intent_id
+		RETURNING a.user_id`, tokenHash[:], intentID, at).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return intents.Record{}, tokenState(ctx, tx, intentID, tokenHash, at)
+	}
+	if err != nil {
+		return intents.Record{}, err
+	}
+	rec, err := decideTx(ctx, tx, userID, intentID, approve, approvals.ViaPush, at)
+	if err != nil {
+		return intents.Record{}, err
+	}
+	return rec, tx.Commit()
+}
+
+// decideTx records a user's answer inside tx.
+func decideTx(ctx context.Context, tx *sql.Tx, userID, intentID string, approve bool, via string, at time.Time) (intents.Record, error) {
+	status, next, ev := "denied", domain.StateDenied, domain.EventDenied
+	if approve {
+		status, next, ev = "approved", domain.StateAuthorised, domain.EventApproved
+	}
 	res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = $3, decided_at = $4, decided_via = $5
 		WHERE intent_id = $1 AND user_id = $2 AND status = 'pending' AND expires_at > $4`,
 		intentID, userID, status, at, via)
@@ -124,5 +194,5 @@ func (s Approvals) Decide(ctx context.Context, userID, intentID string, approve 
 	}); err != nil {
 		return intents.Record{}, err
 	}
-	return rec, tx.Commit()
+	return rec, nil
 }

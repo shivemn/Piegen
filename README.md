@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
 
 It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
 
-> **Status:** Phases 0, A and B are done: domain model, database, append-only ledger, outbox, and a UPI simulator with refunds, Reserve Pay and fault injection. In phase C, signed requests ([spec](docs/request-signing.md)), signed mandates, payment intents with idempotency, the embedded OPA policy, the Redis budget scripts, the decision pipeline and the rail client work: a payment now goes from request to settled on the simulator, and a reconciler finishes anything left open (lost webhooks, a rail outage, unanswered approvals, a lost Redis budget). Payments get signed receipts that anyone can check offline, and the ledger can be verified over HTTP. In phase D, a rule-based risk score (unusual amount, new payee, bursts, night-time, amounts just under a limit) and a LightGBM model trained on synthetic agents ([results](ml/README.md)) score every payment; the gateway evaluates the model in pure Go, matching Python's scores to 1e-16, in under a microsecond. See the [build plan](docs/design.md#build-plan).
+> **Status:** Phases 0 to D are done: domain model, append-only ledger and outbox; a UPI simulator; signed requests ([spec](docs/request-signing.md)) and mandates; the decision pipeline (embedded OPA policy, Redis budgets, risk score) and rail client, so a payment goes from request to settled on the simulator; a reconciler for anything left open; signed receipts anyone can check offline; and a LightGBM risk model ([results](ml/README.md)) evaluated in pure Go, with scorers chosen by config. In phase E, payments that need a person wait in an approval queue and reach the user's phone by web push, with one-time approval links. See the [build plan](docs/design.md#build-plan).
 
 ## Why
 
@@ -52,6 +52,17 @@ DATABASE_URL=postgres://piegen:piegen@localhost:5432/piegen bash gateway/db/run_
 docker compose -f deploy/docker-compose.yml up -d --build
 curl localhost:8080/healthz
 ```
+
+### Approve payments from your phone
+
+Payments over the mandate's approval threshold, or that look unusual, wait for you (10 minutes by default) with their money held. To get them as notifications with Approve and Deny buttons, pair a browser once:
+
+```sh
+# signed as the user (the dashboard will do this for you):
+POST /v1/push/pairings          ->  {"url": "http://localhost:8080/push/pair#code=..."}
+```
+
+Open the link on the device and tap "Turn on notifications". Each notification carries a one-time link to an approval page with the reasons; it works once, and not after the approval expires. Without notifications, `GET /v1/approvals` is the inbox. Web push needs HTTPS except on `localhost`, so to try it on a phone, expose the gateway through an HTTPS tunnel and set `PIEGEN_PUBLIC_URL` to that address. On iPhone, add the page to the Home Screen first.
 
 ### Check a receipt
 
@@ -112,7 +123,7 @@ docs/           design, ADRs, diagrams
 | B | UPI simulator | 8-12 | done |
 | C | Gateway core | 13-22 | done |
 | D | Risk scoring | 23-27 | done |
-| E | Approvals and undo | 28-32 | 28 done |
+| E | Approvals and undo | 28-32 | 28-29 done |
 | F | MCP server, demo agent, red team | 33-38 | |
 | G | Dashboard | 39-43 | |
 | H | Proving it: tracing, load, security | 44-47 | |

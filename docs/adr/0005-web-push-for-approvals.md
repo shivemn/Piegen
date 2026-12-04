@@ -16,3 +16,10 @@ Send approval requests as web push notifications from the dashboard, which is in
 - On iPhone, web push works only after the dashboard is added to the Home Screen, and Safari does not show action buttons on notifications. The in-app approval inbox is therefore always available as the fallback.
 - Push delivery is best-effort; approvals expire (default 10 minutes) and release their budget hold, so a lost notification never locks money.
 - A tap on a notification is never enough for a high-value payment: the PIN step stands in for UPI's additional factor of authentication.
+
+## Update (2026-12-04, task 29)
+
+- Web push is implemented with the standard library only (`gateway/internal/webpush`): VAPID (RFC 8292) and aes128gcm payload encryption (RFC 8291), tested byte for byte against the RFC's worked example.
+- Until the dashboard exists, the gateway itself serves the approval page, the pairing page and the service worker (`gateway/internal/web`). A browser joins a user's account through a one-time pairing link, so a phone never needs the user's signing key.
+- Each notification carries its own one-time token, valid until the approval expires. Opening the page does not use it up; deciding does, in the same transaction as the decision. A used or expired token is refused.
+- The gateway only posts to known push services (FCM, Mozilla, Apple, Windows), since subscription endpoints come from browsers.
