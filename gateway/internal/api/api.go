@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shivemn/piegen/gateway/internal/approvals"
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/intents"
@@ -32,8 +33,9 @@ type Deps struct {
 	// RailWebhook receives the rail's signed payment events. It is checked
 	// by its own HMAC signature, not by request signing.
 	RailWebhook http.Handler
-	Receipts    *receipt.Signer // optional: signs receipts
-	Ledger      Ledger          // optional: receipts' ledger rows and /v1/ledger/verify
+	Approvals   *approvals.Service // optional: the user's approval inbox
+	Receipts    *receipt.Signer    // optional: signs receipts
+	Ledger      Ledger             // optional: receipts' ledger rows and /v1/ledger/verify
 	Log         *slog.Logger
 }
 
@@ -64,6 +66,10 @@ type Decider interface {
 //	POST /v1/intents                  agent start a payment and get the decision (201, or 200 for a retry)
 //	GET  /v1/intents/{id}             agent a payment's state and decision
 //	GET  /v1/intents/{id}/receipt     agent a signed receipt for the payment
+//	GET  /v1/approvals                user  payments waiting for this user
+//	GET  /v1/approvals/{id}           user  one approval, with the decision's reasons
+//	POST /v1/approvals/{id}/approve   user  let it go ahead (sent to the rail)
+//	POST /v1/approvals/{id}/deny      user  refuse it (hold released)
 //	GET  /v1/receipts/key             open  the public key receipts are signed with
 //	GET  /v1/ledger/verify            open  recompute the ledger's hash chain
 //	POST /v1/rail/webhooks            rail  payment results (HMAC-signed by the rail)
@@ -185,6 +191,47 @@ func Handler(d Deps) http.Handler {
 				"public_key": base64.StdEncoding.EncodeToString(d.Receipts.Public()),
 			})
 		})
+	}
+	if d.Approvals != nil {
+		mux.Handle("GET /v1/approvals", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			vs, err := d.Approvals.Store.Pending(r.Context(), p.ID, time.Now())
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := make([]ApprovalJSON, 0, len(vs))
+			for _, v := range vs {
+				out = append(out, approvalToJSON(v))
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"approvals": out})
+		}))
+		mux.Handle("GET /v1/approvals/{id}", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			v, err := d.Approvals.Store.Get(r.Context(), p.ID, r.PathValue("id"))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, approvalToJSON(v))
+		}))
+		decide := func(approve bool) http.Handler {
+			return user(func(w http.ResponseWriter, r *http.Request) {
+				p, _ := auth.FromContext(r.Context())
+				act := d.Approvals.Deny
+				if approve {
+					act = d.Approvals.Approve
+				}
+				rec, err := act(r.Context(), p.ID, r.PathValue("id"), approvals.ViaInbox)
+				if err != nil {
+					writeErr(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, intentToJSON(rec))
+			})
+		}
+		mux.Handle("POST /v1/approvals/{id}/approve", decide(true))
+		mux.Handle("POST /v1/approvals/{id}/deny", decide(false))
 	}
 	if d.Ledger != nil {
 		mux.HandleFunc("GET /v1/ledger/verify", func(w http.ResponseWriter, r *http.Request) {
@@ -348,6 +395,35 @@ type DecisionJSON struct {
 	DecidedAt     time.Time `json:"decided_at"`
 }
 
+// ApprovalJSON is the wire form of an approval.
+type ApprovalJSON struct {
+	IntentID    string     `json:"intent_id"`
+	AgentID     string     `json:"agent_id"`
+	MandateID   string     `json:"mandate_id"`
+	PayeeVPA    string     `json:"payee_vpa"`
+	Purpose     string     `json:"purpose"`
+	AmountPaise int64      `json:"amount_paise"`
+	Amount      string     `json:"amount"`
+	RiskScore   int        `json:"risk_score"`
+	Reasons     []string   `json:"reasons"`
+	Status      string     `json:"status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	DecidedAt   *time.Time `json:"decided_at,omitempty"`
+	DecidedVia  string     `json:"decided_via,omitempty"`
+}
+
+func approvalToJSON(v approvals.View) ApprovalJSON {
+	rs := make([]string, 0, len(v.Reasons))
+	for _, r := range v.Reasons {
+		rs = append(rs, string(r))
+	}
+	return ApprovalJSON{IntentID: v.IntentID, AgentID: v.AgentID, MandateID: v.MandateID, PayeeVPA: v.PayeeVPA,
+		Purpose: v.Purpose, AmountPaise: int64(v.Amount), Amount: v.Amount.String(), RiskScore: v.RiskScore,
+		Reasons: rs, Status: v.Status, CreatedAt: v.CreatedAt, ExpiresAt: v.ExpiresAt, DecidedAt: v.DecidedAt,
+		DecidedVia: v.DecidedVia}
+}
+
 func decisionToJSON(d domain.Decision) *DecisionJSON {
 	rs := make([]string, 0, len(d.Reasons))
 	for _, r := range d.Reasons {
@@ -405,6 +481,12 @@ func writeErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, errBody("not_found", "no such mandate"))
 	case errors.Is(err, mandates.ErrVersion):
 		writeJSON(w, http.StatusConflict, errBody("version_conflict", err.Error()))
+	case errors.Is(err, approvals.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, errBody("not_found", "no such approval"))
+	case errors.Is(err, approvals.ErrDecided):
+		writeJSON(w, http.StatusConflict, errBody("already_decided", err.Error()))
+	case errors.Is(err, approvals.ErrExpired):
+		writeJSON(w, http.StatusGone, errBody("approval_expired", "this approval expired; the payment did not go ahead"))
 	case errors.Is(err, mandates.ErrNotActive):
 		writeJSON(w, http.StatusConflict, errBody("not_active", err.Error()))
 	default:

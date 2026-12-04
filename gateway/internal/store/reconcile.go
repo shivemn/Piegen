@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/shivemn/piegen/gateway/internal/domain"
@@ -44,21 +45,48 @@ func (s Reconcile) MarkPendingCheck(ctx context.Context, id string, at time.Time
 	return n == 1, nil
 }
 
-// ExpireApproval moves pending_approval -> expired and queues an event.
+// DueApprovals lists payments whose approval is pending at or past its expiry.
+func (s Reconcile) DueApprovals(ctx context.Context, now time.Time, limit int) ([]intents.Record, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+intentColumns+` FROM payment_intents WHERE id IN (
+		SELECT intent_id FROM approvals WHERE status = 'pending' AND expires_at <= $1 ORDER BY expires_at LIMIT $2)
+		ORDER BY updated_at`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []intents.Record
+	for rows.Next() {
+		r, _, err := scanIntent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ExpireApproval marks a due approval and its payment expired, in one
+// transaction, and queues an event. It does nothing to an approval that
+// was decided or is not yet due.
 func (s Reconcile) ExpireApproval(ctx context.Context, id string, at time.Time) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	res, err := tx.ExecContext(ctx, `UPDATE approvals SET status = 'expired', decided_at = $2, decided_via = 'expiry'
+		WHERE intent_id = $1 AND status = 'pending' AND expires_at <= $2`, id, at)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
 	var agent, mandate string
 	err = tx.QueryRowContext(ctx, `UPDATE payment_intents SET state = 'expired', updated_at = $2
 		WHERE id = $1 AND state = 'pending_approval' RETURNING agent_id, mandate_id`, id, at).Scan(&agent, &mandate)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("expire %s: payment not waiting for approval: %w", id, err)
 	}
 	if err := outbox.Enqueue(ctx, tx, "piegen.intent.expired", map[string]any{
 		"intent_id": id, "agent_id": agent, "mandate_id": mandate, "state": domain.StateExpired,

@@ -135,10 +135,10 @@ func TestUnansweredApprovalExpires(t *testing.T) {
 	e := setup(t)
 	_, big := e.pay("dairy@ybl", 60000, "order-1")
 	e.budget(0, 60000)
-	if rep := e.reconcileAt(14 * time.Minute); rep.Expired != 0 {
+	if rep := e.reconcileAt(9 * time.Minute); rep.Expired != 0 {
 		t.Fatalf("expired early: %+v", rep)
 	}
-	if rep := e.reconcileAt(16 * time.Minute); rep.Expired != 1 {
+	if rep := e.reconcileAt(11 * time.Minute); rep.Expired != 1 {
 		t.Fatalf("report %+v", rep)
 	}
 	if got := e.get(big.ID); got.State != "expired" {

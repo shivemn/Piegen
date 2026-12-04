@@ -363,7 +363,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 
 ### Phase E: Approvals and undo (5 tasks)
 
-- [ ] **28. Approval queue** (MVP): parked payments, expiry, hold TTL. Done when an expired approval releases its hold.
+- [x] **28. Approval queue** (MVP): parked payments, expiry, hold TTL. Done when an expired approval releases its hold.
 - [ ] **29. Web push approvals** (MVP): service worker, VAPID keys, push subscription, notification with Approve and Deny actions, approval page with reasons and a one-time token. Done when a stale or reused token is refused.
 - [ ] **30. Step-up and fatigue guard**: PIN re-entry for high-value payments; suspend an agent after N approvals per hour. Done when both have integration tests.
 - [ ] **31. Undo** (MVP): reversal registry, plan written before execution, `POST /v1/intents/{id}/undo`. Done when undo produces a refund and a `reversed` ledger row.

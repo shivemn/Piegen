@@ -5,7 +5,7 @@
 //  2. sends payments stuck in "authorised" (a crash before submit),
 //  3. asks the rail about payments stuck in "submitted" (a lost webhook),
 //     and marks ones the rail can't answer for as "pending_check",
-//  4. expires approvals nobody answered and frees their holds,
+//  4. expires approvals nobody answered by their expiry and frees their holds,
 //  5. compares each live mandate's Redis budget with Postgres and rebuilds
 //     it from Postgres, the source of truth, if they disagree.
 //
@@ -36,6 +36,9 @@ type Store interface {
 	// Stale lists payments in state last changed before the cutoff, oldest first.
 	Stale(ctx context.Context, state domain.State, before time.Time, limit int) ([]intents.Record, error)
 	MarkPendingCheck(ctx context.Context, id string, at time.Time) (bool, error)
+	// DueApprovals lists payments whose approval is still pending at its expiry.
+	DueApprovals(ctx context.Context, now time.Time, limit int) ([]intents.Record, error)
+	// ExpireApproval marks the approval and the payment expired.
 	ExpireApproval(ctx context.Context, id string, at time.Time) (bool, error)
 	// LiveMandates lists mandates that may still hold or move money.
 	LiveMandates(ctx context.Context, now time.Time) ([]string, error)
@@ -160,7 +163,11 @@ func (r *Reconciler) RunOnce(ctx context.Context) Report {
 	}
 
 	// 4. Approvals nobody answered.
-	for _, rec := range r.stale(ctx, domain.StatePendingApproval, now.Add(-r.holdTTL()), &rep) {
+	due, err := r.Store.DueApprovals(ctx, now, r.batch())
+	if err != nil {
+		fail("list approvals", "", err)
+	}
+	for _, rec := range due {
 		ok, err := r.Store.ExpireApproval(ctx, rec.ID, now)
 		if err != nil {
 			fail("expire", rec.ID, err)

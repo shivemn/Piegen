@@ -112,7 +112,7 @@ docs/           design, ADRs, diagrams
 | B | UPI simulator | 8-12 | done |
 | C | Gateway core | 13-22 | done |
 | D | Risk scoring | 23-27 | done |
-| E | Approvals and undo | 28-32 | |
+| E | Approvals and undo | 28-32 | 28 done |
 | F | MCP server, demo agent, red team | 33-38 | |
 | G | Dashboard | 39-43 | |
 | H | Proving it: tracing, load, security | 44-47 | |

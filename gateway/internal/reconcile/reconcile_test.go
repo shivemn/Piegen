@@ -41,6 +41,17 @@ func (f *fakeStore) MarkPendingCheck(_ context.Context, id string, _ time.Time) 
 	f.checked = append(f.checked, id)
 	return true, nil
 }
+
+// Approvals in the fake expire 10 minutes after the payment was parked.
+func (f *fakeStore) DueApprovals(_ context.Context, now time.Time, limit int) ([]intents.Record, error) {
+	var out []intents.Record
+	for _, r := range f.recs {
+		if r.State == domain.StatePendingApproval && !r.UpdatedAt.Add(10*time.Minute).After(now) && len(out) < limit {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
 func (f *fakeStore) ExpireApproval(_ context.Context, id string, _ time.Time) (bool, error) {
 	f.expired = append(f.expired, id)
 	return true, nil
@@ -94,8 +105,8 @@ func TestEachStuckStateGetsItsJob(t *testing.T) {
 		rec("int_sub", domain.StateSubmitted, time.Minute),
 		rec("int_old", domain.StateSubmitted, 3*time.Minute),
 		rec("int_chk", domain.StatePendingCheck, time.Hour),
-		rec("int_appr", domain.StatePendingApproval, 16*time.Minute),
-		rec("int_wait", domain.StatePendingApproval, 14*time.Minute),
+		rec("int_appr", domain.StatePendingApproval, 10*time.Minute),
+		rec("int_wait", domain.StatePendingApproval, 9*time.Minute),
 	}}
 	r, _, d, p := fixture(t, st)
 	rep := r.RunOnce(ctx)

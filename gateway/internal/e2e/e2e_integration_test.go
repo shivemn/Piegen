@@ -40,6 +40,7 @@ import (
 
 	"github.com/shivemn/piegen/gateway/db"
 	"github.com/shivemn/piegen/gateway/internal/api"
+	"github.com/shivemn/piegen/gateway/internal/approvals"
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/budget"
 	"github.com/shivemn/piegen/gateway/internal/domain"
@@ -68,6 +69,7 @@ type env struct {
 	gateway  *httptest.Server
 	agentID  string
 	key      ed25519.PrivateKey
+	users    map[string]ed25519.PrivateKey // usr_1 owns the mandate; usr_2 does not
 	nonce    atomic.Int64
 	live     bool // a real simulator, not the fake
 }
@@ -94,7 +96,12 @@ func setup(t *testing.T) *env {
 	t.Cleanup(func() { _, _ = migrate.Rollback(context.Background(), conn, ms, len(ms)) })
 
 	pub, key, _ := ed25519.GenerateKey(nil)
-	exec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ('usr_1', 'Shi', decode(repeat('11', 32), 'hex'))`)
+	users := map[string]ed25519.PrivateKey{}
+	for _, id := range []string{"usr_1", "usr_2"} {
+		upub, ukey, _ := ed25519.GenerateKey(nil)
+		users[id] = ukey
+		exec(t, conn, `INSERT INTO users (id, name, public_key) VALUES ($1, $1, $2)`, id, []byte(upub))
+	}
 	exec(t, conn, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_shopper', 'usr_1', 'shopper', $1)`, []byte(pub))
 	// ₹2,000 a week, ₹800 a payment, approval above ₹500.
 	exec(t, conn, `INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
@@ -115,7 +122,7 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, db: conn, redis: mr, budgets: budgets, agentID: "agt_shopper", key: key}
+	e := &env{t: t, db: conn, redis: mr, budgets: budgets, agentID: "agt_shopper", key: key, users: users}
 	webhook := &railsim.Webhook{Secret: []byte(webhookSecret)}
 	gw := httptest.NewUnstartedServer(nil)
 
@@ -147,6 +154,7 @@ func setup(t *testing.T) *env {
 		Payments:    svc,
 		RailWebhook: webhook,
 		Receipts:    signer,
+		Approvals:   &approvals.Service{Store: store.Approvals{DB: conn}, Payments: svc, Budget: budgets},
 		Ledger:      store.Ledger{DB: conn},
 	})
 	gw.Start()
@@ -178,8 +186,16 @@ func (e *env) get(id string) api.IntentJSON {
 
 func (e *env) call(method, path string, body []byte) (int, api.IntentJSON) {
 	e.t.Helper()
+	var out api.IntentJSON
+	code := e.signed(e.agentID, e.key, method, path, body, &out)
+	return code, out
+}
+
+// signed sends a request signed by any principal and decodes the reply into out.
+func (e *env) signed(id string, key ed25519.PrivateKey, method, path string, body []byte, out any) int {
+	e.t.Helper()
 	r, _ := http.NewRequest(method, e.gateway.URL+path, bytes.NewReader(body))
-	if err := auth.SignRequest(r, e.agentID, e.key, time.Now(), "e2e-nonce-"+strconv.FormatInt(1e6+e.nonce.Add(1), 10)); err != nil {
+	if err := auth.SignRequest(r, id, key, time.Now(), "e2e-nonce-"+strconv.FormatInt(1e6+e.nonce.Add(1), 10)); err != nil {
 		e.t.Fatal(err)
 	}
 	resp, err := http.DefaultClient.Do(r)
@@ -187,9 +203,8 @@ func (e *env) call(method, path string, body []byte) (int, api.IntentJSON) {
 		e.t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var out api.IntentJSON
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	return resp.StatusCode, out
+	_ = json.NewDecoder(resp.Body).Decode(out)
+	return resp.StatusCode
 }
 
 // waitFor polls until the payment reaches state.

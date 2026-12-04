@@ -14,7 +14,12 @@ import (
 )
 
 // Decisions implements pipeline.Recorder on Postgres.
-type Decisions struct{ DB *sql.DB }
+type Decisions struct {
+	DB *sql.DB
+	// ApprovalTTL is how long a parked payment waits for its user (default
+	// 10 minutes). Keep it shorter than the budget hold.
+	ApprovalTTL time.Duration
+}
 
 var _ pipeline.Recorder = Decisions{}
 
@@ -52,6 +57,17 @@ func (s Decisions) Record(ctx context.Context, rec intents.Record, d domain.Deci
 		d.IntentID, string(d.Verdict), string(reasons), d.PolicyVersion, d.RiskScore, d.ModelVersion,
 		d.Latency.Microseconds(), d.DecidedAt); err != nil {
 		return intents.Record{}, domain.Decision{}, false, err
+	}
+	if next == domain.StatePendingApproval {
+		ttl := s.ApprovalTTL
+		if ttl <= 0 {
+			ttl = 10 * time.Minute
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (intent_id, user_id, expires_at, created_at)
+			SELECT $1, user_id, $2, $3 FROM mandates WHERE id = $4 AND version = $5`,
+			rec.ID, d.DecidedAt.Add(ttl), d.DecidedAt, rec.MandateID, rec.MandateVersion); err != nil {
+			return intents.Record{}, domain.Decision{}, false, err
+		}
 	}
 	if d.Verdict == domain.VerdictDeny {
 		if _, err := AppendLedger(ctx, tx, d.IntentID, domain.EventDenied, DecisionPayload(d), d.DecidedAt); err != nil {

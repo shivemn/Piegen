@@ -10,6 +10,7 @@
 //	PIEGEN_PAYER_VPA      the account payments leave from (default user@piegen, the simulator's demo payer)
 //	PIEGEN_RECEIPT_KEY    base64 Ed25519 seed that signs receipts (piegen-keygen's private_seed);
 //	                      without it a throwaway key is used and old receipts stop verifying on restart
+//	PIEGEN_APPROVAL_TTL   how long a parked payment waits for its user (default 10m; under the 15m budget hold)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
 //	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
@@ -34,6 +35,7 @@ import (
 
 	"github.com/shivemn/piegen/gateway/db"
 	"github.com/shivemn/piegen/gateway/internal/api"
+	"github.com/shivemn/piegen/gateway/internal/approvals"
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/budget"
 	"github.com/shivemn/piegen/gateway/internal/intents"
@@ -102,6 +104,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("policy loaded", "version", engine.Version())
 
 		budgets := budget.New(rdb, budget.Config{})
+		approvalTTL, err := time.ParseDuration(envOr("PIEGEN_APPROVAL_TTL", "10m"))
+		if err != nil || approvalTTL < time.Minute || approvalTTL >= budgets.HoldTTL() {
+			return fmt.Errorf("PIEGEN_APPROVAL_TTL: want at least 1m and under the budget hold (%s), got %q",
+				budgets.HoldTTL(), os.Getenv("PIEGEN_APPROVAL_TTL"))
+		}
 		features := risk.RedisFeatures{Client: rdb}
 		scorer, desc, err := risk.FromConfig(risk.Config{
 			Scorer: os.Getenv("PIEGEN_RISK_SCORER"), Payee: os.Getenv("PIEGEN_PAYEE_RISK"),
@@ -112,7 +119,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("risk scoring", "scorer", desc)
 		decider := &pipeline.Pipeline{
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn}, Log: log,
+			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn, ApprovalTTL: approvalTTL}, Log: log,
 		}
 		deps := api.Deps{
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
@@ -125,6 +132,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if deps.Receipts, err = receiptSigner(log); err != nil {
 			return err
 		}
+		deps.Approvals = &approvals.Service{Store: store.Approvals{DB: conn}, Budget: budgets, Log: log}
 		rec := &reconcile.Reconciler{Store: store.Reconcile{DB: conn}, Decider: decider, Budget: budgets,
 			HoldTTL: budgets.HoldTTL(), Log: log}
 		if railURL := os.Getenv("PIEGEN_RAIL_URL"); railURL != "" {
@@ -137,6 +145,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 				PayerVPA: envOr("PIEGEN_PAYER_VPA", "user@piegen"), History: features, Log: log,
 			}
 			deps.Payments = svc
+			deps.Approvals.Payments = svc
 			rec.Payments = svc
 			deps.RailWebhook = &railsim.Webhook{Secret: []byte(secret), Apply: svc.Apply, Log: log}
 		} else {
