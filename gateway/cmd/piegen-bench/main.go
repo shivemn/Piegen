@@ -138,6 +138,24 @@ func run(n, warmup int, usePG bool, readme string) error {
 		slices.Sort(d)
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", name, ms(pct(d, 50)), ms(pct(d, 95)), ms(pct(d, 99)))
 	}
+
+	// Per-step percentiles need a clock finer than the step. On Windows Go's
+	// clock moves in timer ticks (often 0.5 to 1 ms), so steps shorter than a
+	// tick read as 0 or one tick. Timing many runs back to back and dividing
+	// gives a true average on any clock.
+	res := clockResolution()
+	means, err := batched(ctx, p, mandate, agent, warmup+n)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&b, "\nThis machine's clock moves in steps of about %s", ms3(res))
+	if res > 50*time.Microsecond {
+		b.WriteString(", so the per-step percentiles above for steps shorter than that are not reliable")
+	}
+	b.WriteString(". Averages from timing 2,000 runs back to back:\n\n| Step | mean |\n| --- | --- |\n")
+	for _, m := range means {
+		fmt.Fprintf(&b, "| %s | %s |\n", m.name, ms3(m.mean))
+	}
 	fmt.Print(b.String())
 
 	if readme != "" {
@@ -198,6 +216,70 @@ func postgres(ctx context.Context, m domain.Mandate) (*sql.DB, func(), error) {
 		return nil, nil, err
 	}
 	return conn, cleanup, nil
+}
+
+// clockResolution is the smallest step time.Now takes on this machine.
+func clockResolution() time.Duration {
+	best := time.Hour
+	for range 200 {
+		t0 := time.Now()
+		t1 := time.Now()
+		for t1.Equal(t0) {
+			t1 = time.Now()
+		}
+		best = min(best, t1.Sub(t0))
+	}
+	return best
+}
+
+type mean struct {
+	name string
+	mean time.Duration
+}
+
+// batched times each sub-millisecond step on its own, 2,000 runs at a time.
+func batched(ctx context.Context, p *pipeline.Pipeline, m domain.Mandate, a domain.Agent, offset int) ([]mean, error) {
+	const runs = 2000
+	in := domain.Intent{ID: "int_bench_batch", AgentID: a.ID, MandateID: m.ID, PayeeVPA: "grocer@okaxis", Amount: domain.Rupees(250)}
+	var out []mean
+	timeIt := func(name string, f func(i int) error) error {
+		t0 := time.Now()
+		for i := range runs {
+			if err := f(i); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		out = append(out, mean{name, time.Since(t0) / runs})
+		return nil
+	}
+	err := timeIt("policy", func(int) error {
+		_, err := p.Policy.Decide(ctx, policy.Input{Now: time.Now(), Agent: a, Mandate: m, Payment: in})
+		return err
+	})
+	if err == nil {
+		err = timeIt("budget hold", func(i int) error {
+			id := fmt.Sprintf("int_batch%09d", offset+i)
+			_, err := p.Budget.Reserve(ctx, budget.Hold{AgentID: a.ID, IdempotencyKey: id, MandateID: m.ID,
+				IntentID: id, Amount: in.Amount, Cap: m.TotalCap})
+			return err
+		})
+	}
+	if err == nil {
+		err = timeIt("risk score", func(i int) error {
+			x := in
+			x.ID = fmt.Sprintf("int_batch%09d", offset+i)
+			_, err := p.Risk.Score(ctx, risk.Input{Now: time.Now(), Agent: a, Mandate: m, Payment: x})
+			return err
+		})
+	}
+	return out, err
+}
+
+func ms3(d time.Duration) string {
+	if d < time.Millisecond {
+		return fmt.Sprintf("%.1f µs", float64(d.Nanoseconds())/1000)
+	}
+	return ms(d)
 }
 
 func pct(sorted []time.Duration, p int) time.Duration {
