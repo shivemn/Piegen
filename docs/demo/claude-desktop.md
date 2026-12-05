@@ -26,11 +26,11 @@ cd ..
 go run ./gateway/cmd/piegen-demo -write-config
 ```
 
-This makes Ed25519 keys for a demo user and agent (kept in `.piegen-demo/`, which git ignores), registers them, signs a mandate with the user's key (₹2,000 a week for groceries, ₹800 a payment, approval above ₹500, payees `grocer@okaxis` and `dairy@ybl`), and adds a `piegen` entry to Claude Desktop's config. The rest of that file is kept, with a backup next to it. Running it again reuses the keys and the mandate.
+This makes Ed25519 keys for a demo user and agent (kept in `.piegen-demo/`, which git ignores), registers them, signs a mandate with the user's key (₹2,000 a week for groceries, ₹800 a payment, approval above ₹500, payees `grocer@okaxis` and `dairy@ybl`), and adds a `piegen` entry to Claude Desktop's config file. The rest of that file is kept, with a backup next to it (`.bak`). Running it again reuses the keys and the mandate.
 
-Without `-write-config`, it prints the entry for you to paste in Claude Desktop under Settings > Developer > Edit Config. Use that route too if Claude Desktop doesn't pick the entry up: the Microsoft Store build keeps its config in a different folder.
+It finds the config file Claude Desktop reads: on Windows that can be `%LOCALAPPDATA%\Claude-Data\<id>\claude_desktop_config.json` or `%APPDATA%\Claude\claude_desktop_config.json`, and the command prints which one it changed. To find yours, open Claude Desktop, go to Settings > Desktop app > Extensions and click Edit config: it opens the right file. If the command picked the wrong one, pass it: `-config <path>`.
 
-Then quit Claude Desktop fully (from the system tray on Windows, or with Cmd+Q on a Mac) and start it again. Settings > Developer should show `piegen` running, and the tools menu in a new chat should list `pay`, `check_budget`, `get_payment` and `list_mandates`.
+Then quit Claude Desktop fully (right-click its icon in the system tray and choose Quit; closing the window is not enough) and start it again. Settings > Desktop app > Extensions should list `piegen` under Local MCP servers, and a new chat's tools menu should show `pay`, `check_budget`, `get_payment` and `list_mandates`.
 
 ## 4. Record the run
 

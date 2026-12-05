@@ -41,8 +41,8 @@ import (
 )
 
 type config struct {
-	dbURL, gatewayURL, dir, userID, agentID, mandateID, mcpEntry string
-	writeConfig, status                                          bool
+	dbURL, gatewayURL, dir, userID, agentID, mandateID, mcpEntry, desktopConfig string
+	writeConfig, status                                                         bool
 }
 
 func main() {
@@ -55,6 +55,7 @@ func main() {
 	flag.StringVar(&c.mandateID, "mandate", "man_groceries", "the demo mandate's id")
 	flag.StringVar(&c.mcpEntry, "mcp", filepath.Join("mcp-server", "dist", "src", "index.js"), "the built MCP server")
 	flag.BoolVar(&c.writeConfig, "write-config", false, "add Piegen to Claude Desktop's config file (a backup is kept)")
+	flag.StringVar(&c.desktopConfig, "config", "", "Claude Desktop's config file (default: found automatically)")
 	flag.BoolVar(&c.status, "status", false, "show the demo agent's payments and stop")
 	flag.Parse()
 
@@ -130,10 +131,10 @@ func setup(ctx context.Context, c config) error {
 		},
 	}
 	snippet, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"piegen": server}}, "", "  ")
-	fmt.Printf("\nClaude Desktop config (Settings > Developer > Edit Config):\n%s\n", snippet)
+	fmt.Printf("\nClaude Desktop config entry (Settings > Desktop app > Extensions > Edit config):\n%s\n", snippet)
 
 	if c.writeConfig {
-		path, err := writeDesktopConfig(server)
+		path, err := writeDesktopConfig(c.desktopConfig, server)
 		if err != nil {
 			return err
 		}
@@ -235,20 +236,45 @@ func ensureMandate(ctx context.Context, gw *client, c config) (api.MandateJSON, 
 	return out, nil
 }
 
-// writeDesktopConfig sets mcpServers.piegen in Claude Desktop's config,
-// keeping everything else in it.
-func writeDesktopConfig(server map[string]any) (string, error) {
+// desktopConfigPath finds the config file Claude Desktop reads. Some
+// Windows installs keep it under %LOCALAPPDATA%\Claude-Data\<id>\ rather
+// than %APPDATA%\Claude\; if exactly one of those exists, it wins.
+func desktopConfigPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			found, _ := filepath.Glob(filepath.Join(local, "Claude-Data", "*", "claude_desktop_config.json"))
+			if len(found) == 1 {
+				return found[0], nil
+			}
+			if len(found) > 1 {
+				return "", fmt.Errorf("several Claude Desktop configs found (%s); pick one with -config", strings.Join(found, ", "))
+			}
+		}
+	}
 	dir, err := os.UserConfigDir() // %APPDATA% on Windows, ~/Library/Application Support on macOS
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "Claude", "claude_desktop_config.json")
+	return filepath.Join(dir, "Claude", "claude_desktop_config.json"), nil
+}
+
+// writeDesktopConfig sets mcpServers.piegen in Claude Desktop's config,
+// keeping everything else in it (numbers exactly as they were).
+func writeDesktopConfig(path string, server map[string]any) (string, error) {
+	if path == "" {
+		var err error
+		if path, err = desktopConfigPath(); err != nil {
+			return "", err
+		}
+	}
 	cfg := map[string]any{}
 	old, err := os.ReadFile(path)
 	switch {
 	case err == nil:
 		if len(bytes.TrimSpace(old)) > 0 {
-			if err := json.Unmarshal(old, &cfg); err != nil {
+			dec := json.NewDecoder(bytes.NewReader(old))
+			dec.UseNumber()
+			if err := dec.Decode(&cfg); err != nil {
 				return "", fmt.Errorf("%s is not valid JSON; fix it or add the snippet by hand: %w", path, err)
 			}
 		}
@@ -271,8 +297,14 @@ func writeDesktopConfig(server map[string]any) (string, error) {
 	}
 	servers["piegen"] = server
 	cfg["mcpServers"] = servers
-	out, _ := json.MarshalIndent(cfg, "", "  ")
-	return path, os.WriteFile(path, append(out, '\n'), 0o600)
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(cfg); err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, out.Bytes(), 0o600)
 }
 
 func status(ctx context.Context, c config) error {
