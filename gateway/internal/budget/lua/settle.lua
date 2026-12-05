@@ -2,12 +2,12 @@
 -- KEYS: 1 budget:{m}  2 holds:{m}
 -- ARGV: 1 now_ms  2 intent_id  3 settled amount
 -- Returns {outcome, spent}. Settling twice changes nothing, so a duplicate
--- webhook can't count a payment twice. A payment whose hold already expired
+-- webhook can't count a payment twice, nor a refunded one again. A payment whose hold already expired
 -- is still counted: spent must match what actually left the account.
 sweep(KEYS[1], KEYS[2], tonumber(ARGV[1]))
 local intent = ARGV[2]
 local outcome = 'settled'
-if redis.call('HEXISTS', KEYS[1], 's:' .. intent) == 1 then
+if redis.call('HEXISTS', KEYS[1], 's:' .. intent) == 1 or redis.call('HEXISTS', KEYS[1], 'r:' .. intent) == 1 then
   outcome = 'already_settled'
 else
   local held = redis.call('HGET', KEYS[1], 'h:' .. intent)

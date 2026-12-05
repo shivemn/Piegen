@@ -19,9 +19,10 @@ import (
 
 // How an approval was decided.
 const (
-	ViaInbox  = "inbox"  // the user, signed in (API or dashboard)
-	ViaPush   = "push"   // a one-time link from a push notification
-	ViaExpiry = "expiry" // nobody answered in time
+	ViaInbox   = "inbox"   // the user, signed in (API or dashboard)
+	ViaPush    = "push"    // a one-time link from a push notification
+	ViaExpiry  = "expiry"  // nobody answered in time
+	ViaContain = "contain" // the kill switch cancelled it
 )
 
 var (

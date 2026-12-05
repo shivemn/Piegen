@@ -244,6 +244,35 @@ func TestSettle(t *testing.T) {
 	})
 }
 
+func TestUnspend(t *testing.T) {
+	each(t, Config{}, func(t *testing.T, b *Budgets, c *clock) {
+		reserve(t, b, hold(1, 400), Held, 600)
+		reserve(t, b, hold(2, 300), Held, 300)
+		b.Settle(ctx, "man_1", "int_1", 400)
+		b.Settle(ctx, "man_1", "int_2", 300)
+		state(t, b, 700, 0)
+
+		check := func(intent string, want Outcome, wantAmt int64) {
+			t.Helper()
+			o, amt, err := b.Unspend(ctx, "man_1", intent)
+			if err != nil || o != want || amt != domain.Money(wantAmt) {
+				t.Fatalf("unspend %s: %s %d %v, want %s %d", intent, o, amt, err, want, wantAmt)
+			}
+		}
+		check("int_1", Unspent, 400)
+		check("int_1", AlreadyUnspent, 0) // duplicate refund webhook
+		check("int_9", NotSettled, 0)
+		state(t, b, 300, 0)
+
+		// A late copy of the payment's settlement can't count it again.
+		if o, spent, _ := b.Settle(ctx, "man_1", "int_1", 400); o != AlreadySettled || spent != 300 {
+			t.Fatalf("settle after unspend: %s %d", o, spent)
+		}
+		// The money given back can be spent again.
+		reserve(t, b, hold(3, 700), Held, 0)
+	})
+}
+
 func TestRelease(t *testing.T) {
 	each(t, Config{}, func(t *testing.T, b *Budgets, c *clock) {
 		reserve(t, b, hold(1, 400), Held, 600)

@@ -12,6 +12,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/outbox"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
+	"github.com/shivemn/piegen/gateway/internal/reversal"
 )
 
 // Decisions implements pipeline.Recorder on Postgres.
@@ -23,12 +24,16 @@ type Decisions struct {
 	// StepUpAbove: approving a parked payment above this needs the user's
 	// PIN (0: never).
 	StepUpAbove domain.Money
+	// UndoWindow is how long after the decision a payment can be undone
+	// (default 7 days).
+	UndoWindow time.Duration
 }
 
 var _ pipeline.Recorder = Decisions{}
 
-// Record stores the decision, moves the payment out of "received", appends a
-// ledger row for a deny, and queues an event, all in one transaction. The
+// Record stores the decision and (unless denied) the payment's reversal
+// plan, moves the payment out of "received", appends a ledger row for a
+// deny, and queues an event, all in one transaction. The
 // state guard in the UPDATE makes it happen once however many callers race.
 func (s Decisions) Record(ctx context.Context, rec intents.Record, d domain.Decision) (intents.Record, domain.Decision, bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -61,6 +66,15 @@ func (s Decisions) Record(ctx context.Context, rec intents.Record, d domain.Deci
 		d.IntentID, string(d.Verdict), string(reasons), d.PolicyVersion, d.RiskScore, d.ModelVersion,
 		d.Latency.Microseconds(), d.DecidedAt); err != nil {
 		return intents.Record{}, domain.Decision{}, false, err
+	}
+	if d.Verdict != domain.VerdictDeny {
+		// The reversal plan is written before any money can move.
+		p := reversal.PlanFor(reversal.ActionPay, rec, d.DecidedAt, s.UndoWindow)
+		until := sql.NullTime{Time: p.ReversibleUntil, Valid: !p.ReversibleUntil.IsZero()}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO reversal_plans (intent_id, kind, steps, reversible_until, status, updated_at)
+			VALUES ($1, $2, $3, $4, 'planned', $5)`, rec.ID, string(p.Kind), []byte(p.Steps), until, d.DecidedAt); err != nil {
+			return intents.Record{}, domain.Decision{}, false, err
+		}
 	}
 	if next == domain.StatePendingApproval {
 		ttl := s.ApprovalTTL

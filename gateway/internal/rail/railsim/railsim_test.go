@@ -77,6 +77,25 @@ func fakeSim(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
+	mux.HandleFunc("POST /refund", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req["txn_id"] != "txn_1" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"code":"TXN_NOT_SETTLED","message":"only a successful payment can be refunded"}`))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "rfd_1", "client_ref": req["client_ref"], "txn_id": req["txn_id"],
+			"amount_paise": req["amount_paise"], "status": "PENDING"})
+	})
+	mux.HandleFunc("GET /refund/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != "rfd_1" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"rfd_1","client_ref":"int_1-u1","txn_id":"txn_1","amount_paise":12000,"status":"FAILURE","failure_code":"REFUND_DECLINED"}`))
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -104,6 +123,22 @@ func TestClient(t *testing.T) {
 	}
 	if _, ok := rail.AsRejected(err); ok {
 		t.Fatal("a 502 is not a rejection")
+	}
+	rf, err := c.Refund(ctx, rail.RefundRequest{ClientRef: "int_1-u1", TxnID: "txn_1", Amount: 12000, Reason: "undo"})
+	if err != nil || rf.ID != "rfd_1" || rf.Status != rail.Pending || rf.Amount != 12000 || rf.ClientRef != "int_1-u1" {
+		t.Fatalf("refund: %+v %v", rf, err)
+	}
+	if _, err := c.Refund(ctx, rail.RefundRequest{ClientRef: "x", TxnID: "txn_2", Amount: 1}); err == nil {
+		t.Fatal("refund of an unsettled payment accepted")
+	} else if r, ok := rail.AsRejected(err); !ok || r.Code != "TXN_NOT_SETTLED" {
+		t.Fatalf("refund rejection: %v", err)
+	}
+	rf, err = c.RefundStatus(ctx, "rfd_1")
+	if err != nil || rf.Status != rail.Failed || rf.FailureCode != "REFUND_DECLINED" || rf.TxnID != "txn_1" {
+		t.Fatalf("refund status: %+v %v", rf, err)
+	}
+	if _, err := c.RefundStatus(ctx, "rfd_nope"); !errors.Is(err, rail.ErrNotFound) {
+		t.Fatalf("missing refund: %v", err)
 	}
 }
 
@@ -172,8 +207,30 @@ func TestWebhook(t *testing.T) {
 	if code := send("payment.succeeded", settled, false); code != http.StatusUnauthorized || len(got) != 1 {
 		t.Fatalf("unsigned: %d", code)
 	}
+	// Without ApplyRefund, refund events are acknowledged and ignored.
 	if code := send("refund.succeeded", `{}`, true); code != http.StatusNoContent || len(got) != 1 {
 		t.Fatalf("refund: %d", code)
+	}
+	var refunds []rail.Refund
+	h.ApplyRefund = func(_ context.Context, r rail.Refund) error {
+		refunds = append(refunds, r)
+		return nil
+	}
+	refund := `{"id":"rfd_1","client_ref":"int_1-u1","txn_id":"txn_1","amount_paise":12000,"status":"SUCCESS","bank_reference":"999988887777"}`
+	if code := send("refund.succeeded", refund, true); code != http.StatusNoContent || len(refunds) != 1 ||
+		refunds[0].Status != rail.Settled || refunds[0].TxnID != "txn_1" || refunds[0].BankReference != "999988887777" {
+		t.Fatalf("refund with ApplyRefund: %d %+v", code, refunds)
+	}
+	failed := strings.Replace(strings.Replace(refund, "SUCCESS", "FAILURE", 1), `"bank_reference":"999988887777"`, `"failure_code":"REFUND_DECLINED"`, 1)
+	if code := send("refund.failed", failed, true); code != http.StatusNoContent || len(refunds) != 2 ||
+		refunds[1].Status != rail.Failed || refunds[1].FailureCode != "REFUND_DECLINED" {
+		t.Fatalf("refund failed: %d %+v", code, refunds)
+	}
+	if code := send("refund.succeeded", `{"status":"WEIRD"}`, true); code != http.StatusBadRequest {
+		t.Fatalf("bad refund: %d", code)
+	}
+	if code := send("mandate.blocked", `{}`, true); code != http.StatusNoContent || len(got) != 1 || len(refunds) != 2 {
+		t.Fatalf("unknown type: %d", code)
 	}
 	applyErr = rail.ErrRetryLater
 	if code := send("payment.failed", strings.Replace(settled, "SUCCESS", "FAILURE", 1), true); code != http.StatusServiceUnavailable {

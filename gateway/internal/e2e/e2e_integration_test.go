@@ -54,6 +54,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/push"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
+	"github.com/shivemn/piegen/gateway/internal/reversal"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
@@ -63,21 +64,25 @@ import (
 const webhookSecret = "e2e-webhook-secret-0123"
 
 type env struct {
-	t        *testing.T
-	db       *sql.DB
-	redis    *miniredis.Miniredis
-	budgets  *budget.Budgets
-	decider  *pipeline.Pipeline
-	payments *payments.Service
-	rail     *railSwitches // nil with a live simulator
-	pushes   *pushService
-	gateway  *httptest.Server
-	agentID  string
-	key      ed25519.PrivateKey
-	users    map[string]ed25519.PrivateKey // usr_1 owns the mandate; usr_2 does not
-	nonce    atomic.Int64
-	live     bool // a real simulator, not the fake
+	t         *testing.T
+	db        *sql.DB
+	redis     *miniredis.Miniredis
+	budgets   *budget.Budgets
+	decider   *pipeline.Pipeline
+	payments  *payments.Service
+	reversals *reversal.Service
+	rail      *railSwitches // nil with a live simulator
+	pushes    *pushService
+	gateway   *httptest.Server
+	agentID   string
+	key       ed25519.PrivateKey
+	users     map[string]ed25519.PrivateKey // usr_1 owns the mandate; usr_2 does not
+	nonce     atomic.Int64
+	live      bool // a real simulator, not the fake
+	railAddr  string
 }
+
+func (e *env) railURL() string { return e.railAddr }
 
 func setup(t *testing.T) *env {
 	t.Helper()
@@ -117,7 +122,7 @@ func setup(t *testing.T) *env {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rdb.Close() })
-	budgets := budget.New(rdb, budget.Config{})
+	budgets := budget.New(rdb, budget.Config{RateLimit: 30}) // room for the kill switch test's ten payments
 	engine, err := policy.New(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -145,6 +150,7 @@ func setup(t *testing.T) *env {
 		railURL = fakeRail(t, func() string { return gw.URL }, e.rail)
 	}
 
+	e.railAddr = railURL
 	svc := &payments.Service{Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn},
 		Budget: budgets, PayerVPA: "user@piegen"}
 	webhook.Apply = svc.Apply
@@ -156,6 +162,10 @@ func setup(t *testing.T) *env {
 	pushSvc := &push.Service{Store: store.Push{DB: conn}, Approvals: approvalsSvc, Owners: store.Agents{DB: conn}, PublicURL: "http://piegen.test",
 		Sender: &webpush.Sender{VAPID: vapid, Subject: "mailto:test@piegen.test", Hosts: []string{"127.0.0.1"}}}
 	e.payments = svc
+	revStore := store.Reversals{DB: conn}
+	e.reversals = &reversal.Service{Store: revStore, Rail: &railsim.Client{BaseURL: railURL}, Budget: budgets,
+		Agents: revStore, Holds: budgets, Alerts: pushSvc, Backoff: 20 * time.Millisecond, Grace: 50 * time.Millisecond, Wait: time.Second}
+	webhook.ApplyRefund = e.reversals.ApplyRefund
 	e.decider = &pipeline.Pipeline{Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
 		Budget: budgets, Risk: risk.None{}, Fatigue: guard,
 		// Approving over ₹700 needs the PIN (the mandate's threshold is ₹500, its cap ₹800).
@@ -173,6 +183,7 @@ func setup(t *testing.T) *env {
 		Agents:      agentAdmin{store.Agents{DB: conn}, guard},
 		Push:        pushSvc,
 		PushKey:     vapid.PublicKey(),
+		Reversals:   e.reversals,
 		Ledger:      store.Ledger{DB: conn},
 	})
 	gw.Start()
@@ -333,8 +344,10 @@ func TestApprovalAndDenyNeverReachTheRail(t *testing.T) {
 
 // railSwitches inject faults into the fake rail.
 type railSwitches struct {
-	down         atomic.Bool // /pay and /txn answer 503
-	dropWebhooks atomic.Bool // settle, but never tell the gateway
+	down         atomic.Bool  // /pay, /txn and /refund answer 503
+	dropWebhooks atomic.Bool  // settle, but never tell the gateway
+	failRefunds  atomic.Int32 // this many refunds fail (REFUND_DECLINED) before they work again
+	refunds      atomic.Int32 // refunds asked for (new ones, not repeats)
 }
 
 // fakeRail behaves like the simulator: dedupes on client_ref, rejects
@@ -347,6 +360,22 @@ func fakeRail(t *testing.T, gatewayURL func() string, sw *railSwitches) string {
 	byRef := map[string]string{}
 	var wg sync.WaitGroup
 	t.Cleanup(wg.Wait)
+
+	post := func(evID, typ string, data []byte) {
+		if sw.dropWebhooks.Load() {
+			return
+		}
+		ev, _ := json.Marshal(map[string]any{"id": evID, "type": typ, "created_at": time.Now(), "data": json.RawMessage(data)})
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		m := hmac.New(sha256.New, []byte(webhookSecret))
+		m.Write([]byte(ts + "."))
+		m.Write(ev)
+		req, _ := http.NewRequest(http.MethodPost, gatewayURL()+"/v1/rail/webhooks", bytes.NewReader(ev))
+		req.Header.Set(railsim.SignatureHeader, "t="+ts+",v1="+hex.EncodeToString(m.Sum(nil)))
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /pay", func(w http.ResponseWriter, r *http.Request) {
@@ -390,20 +419,78 @@ func fakeRail(t *testing.T, gatewayURL func() string, sw *railSwitches) string {
 			txns[id]["status"] = status
 			data, _ := json.Marshal(txns[id])
 			mu.Unlock()
-			if sw.dropWebhooks.Load() {
-				return
-			}
-			ev, _ := json.Marshal(map[string]any{"id": "evt_" + id, "type": typ, "created_at": time.Now(), "data": json.RawMessage(data)})
-			ts := strconv.FormatInt(time.Now().Unix(), 10)
-			m := hmac.New(sha256.New, []byte(webhookSecret))
-			m.Write([]byte(ts + "."))
-			m.Write(ev)
-			req, _ := http.NewRequest(http.MethodPost, gatewayURL()+"/v1/rail/webhooks", bytes.NewReader(ev))
-			req.Header.Set(railsim.SignatureHeader, "t="+ts+",v1="+hex.EncodeToString(m.Sum(nil)))
-			if resp, err := http.DefaultClient.Do(req); err == nil {
-				resp.Body.Close()
-			}
+			post("evt_"+id, typ, data)
 		}()
+	})
+	refunds := map[string]map[string]any{}
+	refundByRef := map[[2]string]string{}
+	mux.HandleFunc("POST /refund", func(w http.ResponseWriter, r *http.Request) {
+		if sw.down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		txnID, ref := req["txn_id"].(string), req["client_ref"].(string)
+		mu.Lock()
+		if id, ok := refundByRef[[2]string{txnID, ref}]; ok {
+			b, _ := json.Marshal(refunds[id])
+			mu.Unlock()
+			_, _ = w.Write(b)
+			return
+		}
+		txn, ok := txns[txnID]
+		committed := 0.0
+		for _, rf := range refunds {
+			if rf["txn_id"] == txnID && rf["status"] != "FAILURE" {
+				committed += rf["amount_paise"].(float64)
+			}
+		}
+		if !ok || txn["status"] != "SUCCESS" || committed+req["amount_paise"].(float64) > txn["amount_paise"].(float64) {
+			mu.Unlock()
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"code":"REFUND_NOT_ALLOWED","message":"not settled, or already refunded"}`))
+			return
+		}
+		id := fmt.Sprintf("rfd_%d", len(refunds)+1)
+		rf := map[string]any{"id": id, "client_ref": ref, "txn_id": txnID, "amount_paise": req["amount_paise"], "status": "PENDING"}
+		refunds[id], refundByRef[[2]string{txnID, ref}] = rf, id
+		sw.refunds.Add(1)
+		b, _ := json.Marshal(rf)
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write(b)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			time.Sleep(30 * time.Millisecond)
+			mu.Lock()
+			typ := "refund.succeeded"
+			if sw.failRefunds.Add(-1) >= 0 {
+				rf["status"], rf["failure_code"], typ = "FAILURE", "REFUND_DECLINED", "refund.failed"
+			} else {
+				sw.failRefunds.Store(0)
+				rf["status"], rf["bank_reference"] = "SUCCESS", "777766665555"
+			}
+			data, _ := json.Marshal(rf)
+			mu.Unlock()
+			post("evt_"+id, typ, data)
+		}()
+	})
+	mux.HandleFunc("GET /refund/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if sw.down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		rf, ok := refunds[r.PathValue("id")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(rf)
 	})
 	mux.HandleFunc("GET /txn/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if sw.down.Load() {

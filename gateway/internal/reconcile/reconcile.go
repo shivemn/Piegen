@@ -75,6 +75,11 @@ type Reconciler struct {
 	Notifier interface {
 		AfterDecision(ctx context.Context, rec intents.Record, d domain.Decision) error
 	}
+	// Reversals, if set, finishes undo work: refunds with no answer,
+	// retries that are due, and revoked agents' late settlements.
+	Reversals interface {
+		RetryDue(ctx context.Context, limit int) (int, error)
+	}
 
 	Grace             time.Duration // leave fresh work to the request path (default 30 s)
 	PendingCheckAfter time.Duration // submitted this long without an answer -> pending_check (default 2 min)
@@ -88,6 +93,7 @@ type Reconciler struct {
 // Report counts what one run did.
 type Report struct {
 	Decided, Submitted, Refreshed, PendingCheck, Expired int
+	Reversals                                            int
 	BudgetsChecked, BudgetsRebuilt                       int
 	Errors                                               int
 }
@@ -191,7 +197,16 @@ func (r *Reconciler) RunOnce(ctx context.Context) Report {
 		}
 	}
 
-	// 5. Budgets.
+	// 5. Reversals.
+	if r.Reversals != nil {
+		n, err := r.Reversals.RetryDue(ctx, r.batch())
+		rep.Reversals = n
+		if err != nil {
+			fail("reversals", "", err)
+		}
+	}
+
+	// 6. Budgets.
 	ids, err := r.Store.LiveMandates(ctx, now)
 	if err != nil {
 		fail("list mandates", "", err)

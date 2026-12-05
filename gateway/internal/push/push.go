@@ -184,6 +184,25 @@ func (s *Service) AlertSuspended(ctx context.Context, agentID string) (int, erro
 	return s.broadcast(ctx, userID, func() ([]byte, error) { return msg, nil }, time.Hour, agentID)
 }
 
+// ReversalFailed tells the agent's user that undoing a payment failed
+// after every retry, so they need to sort it out with the payee or bank.
+func (s *Service) ReversalFailed(ctx context.Context, rec intents.Record, reason string) error {
+	if s.Owners == nil {
+		return nil
+	}
+	userID, err := s.Owners.Owner(ctx, rec.AgentID)
+	if err != nil {
+		return err
+	}
+	msg, _ := json.Marshal(Message{
+		Kind:  "alert",
+		Title: fmt.Sprintf("Refund of %s to %s failed", rec.Amount, rec.PayeeVPA),
+		Body:  "Piegen tried to undo this payment and the refund failed (" + reason + "). You can try Undo again, or ask the payee for the money back.",
+	})
+	_, err = s.broadcast(ctx, userID, func() ([]byte, error) { return msg, nil }, 24*time.Hour, rec.ID)
+	return err
+}
+
 // broadcast sends one message per paired browser; payload is called per
 // browser so each can carry its own token.
 func (s *Service) broadcast(ctx context.Context, userID string, payload func() ([]byte, error), ttl time.Duration, ref string) (int, error) {

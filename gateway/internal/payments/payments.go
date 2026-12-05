@@ -42,6 +42,10 @@ type Budget interface {
 	Release(ctx context.Context, mandateID, intentID string) (budget.Outcome, domain.Money, error)
 }
 
+// DrillPrefix starts the client reference of every payment the refund
+// drill makes. Such payments have no intent; their webhooks are ignored.
+const DrillPrefix = "drill_"
+
 // Service runs payments through one rail.
 type Service struct {
 	Rail     rail.Rail
@@ -101,6 +105,9 @@ func (s *Service) Submit(ctx context.Context, rec intents.Record) (intents.Recor
 // Apply takes a transaction the rail reported (webhook or status check) and
 // settles or fails its payment. Repeats are harmless.
 func (s *Service) Apply(ctx context.Context, tx rail.Txn) error {
+	if strings.HasPrefix(tx.ClientRef, DrillPrefix) {
+		return nil // the refund drill's own payment, not a user's
+	}
 	rec, err := s.Store.Get(ctx, tx.ClientRef)
 	if errors.Is(err, intents.ErrNotFound) {
 		return fmt.Errorf("%w: no payment %q", rail.ErrBadEvent, tx.ClientRef)
@@ -159,6 +166,9 @@ func (s *Service) finish(ctx context.Context, rec intents.Record, tx rail.Txn) (
 	if !moved && cur.State != to {
 		if cur.State == domain.StateAuthorised || cur.State == domain.StateReceived {
 			return cur, fmt.Errorf("%w: payment %s is %s", rail.ErrRetryLater, rec.ID, cur.State)
+		}
+		if cur.State == domain.StateReversed && to == domain.StateSettled {
+			return cur, nil // a late copy of the settlement; the payment was since undone
 		}
 		// Settled then reported failed (or the reverse): the first answer
 		// stands; the rail contradicting itself needs a human.

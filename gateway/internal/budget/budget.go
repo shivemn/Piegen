@@ -43,6 +43,9 @@ const (
 	AlreadySettled     Outcome = "already_settled"
 	Released           Outcome = "released"
 	NoHold             Outcome = "no_hold"
+	Unspent            Outcome = "unspent"
+	AlreadyUnspent     Outcome = "already_unspent"
+	NotSettled         Outcome = "not_settled"
 )
 
 // Config sets the limits. Zero values take the defaults.
@@ -107,6 +110,7 @@ type Budgets struct {
 	rdb                           redis.Scripter
 	cfg                           Config
 	reserve, settle, release, get *redis.Script
+	unspend                       *redis.Script
 	Now                           func() time.Time // replaceable in tests
 }
 
@@ -115,7 +119,7 @@ func New(rdb redis.Scripter, cfg Config) *Budgets {
 	return &Budgets{
 		rdb: rdb, cfg: cfg.withDefaults(), Now: time.Now,
 		reserve: load("reserve"), settle: load("settle"),
-		release: load("release"), get: load("state"),
+		release: load("release"), get: load("state"), unspend: load("unspend"),
 	}
 }
 
@@ -190,6 +194,19 @@ func (b *Budgets) Release(ctx context.Context, mandateID, intentID string) (Outc
 	v, err := b.run(ctx, b.release, mandateID, intentID)
 	if err != nil {
 		return "", 0, fmt.Errorf("budget: release: %w", err)
+	}
+	return Outcome(toStr(v[0])), domain.Money(toInt(v[1])), nil
+}
+
+// Unspend gives a refunded payment's money back to its mandate. It returns
+// Unspent once; again, or for a payment not settled in Redis, nothing changes.
+func (b *Budgets) Unspend(ctx context.Context, mandateID, intentID string) (Outcome, domain.Money, error) {
+	if err := checkMandate(mandateID); err != nil {
+		return "", 0, err
+	}
+	v, err := b.run(ctx, b.unspend, mandateID, intentID)
+	if err != nil {
+		return "", 0, fmt.Errorf("budget: unspend: %w", err)
 	}
 	return Outcome(toStr(v[0])), domain.Money(toInt(v[1])), nil
 }

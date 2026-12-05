@@ -202,3 +202,52 @@ func hasCode(err error, code string) bool {
 	e, ok := AsError(err)
 	return ok && e.Code == code
 }
+
+func TestRefundFailFaultLeavesThePayerUncredited(t *testing.T) {
+	rc := &receiver{secret: []byte("whsec_test")}
+	srv := httptest.NewServer(rc)
+	defer srv.Close()
+	sender := &WebhookSender{URL: srv.URL, Secret: rc.secret, BaseBackoff: time.Millisecond}
+	s := newTestSim(t, sender)
+
+	txn := settledPayment(t, s, "p1")
+	if err := s.SetFault(txn.PayeeVPA, Fault{RefundFailWith: "REFUND_DECLINED"}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.Balance("user@piegen")
+	rf, _, err := s.Refund(RefundRequest{ClientRef: "r1", TxnID: txn.ID, AmountPaise: 45000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, _ := s.WaitRefund(rf.ID, time.Second)
+	if done.Status != StatusFailure || done.FailureCode != "REFUND_DECLINED" || done.BankReference != "" {
+		t.Fatalf("refund = %+v", done)
+	}
+	if after, _ := s.Balance("user@piegen"); after != before {
+		t.Fatalf("payer credited %d by a failed refund", after-before)
+	}
+	sender.Close()
+	failed := 0
+	for _, ev := range rc.events() {
+		if ev.Type == "refund.failed" {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Fatalf("%d refund.failed events", failed)
+	}
+
+	// A failed refund doesn't count toward the limit: a new one may follow.
+	s.ClearFault(txn.PayeeVPA)
+	again, _, err := s.Refund(RefundRequest{ClientRef: "r2", TxnID: txn.ID, AmountPaise: 45000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.WaitRefund(again.ID, time.Second); got.Status != StatusSuccess {
+		t.Fatalf("second refund = %+v", got)
+	}
+
+	if err := (Fault{RefundFailWith: "lower"}).validate(); !hasCode(err, CodeInvalidFault) {
+		t.Fatalf("bad refund_fail_with accepted: %v", err)
+	}
+}

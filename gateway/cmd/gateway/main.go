@@ -19,6 +19,8 @@
 //	PIEGEN_APPROVALS_PER_HOUR  approval requests one agent may make in an hour before it is suspended (default 5)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
+//	PIEGEN_UNDO_WINDOW    how long a payment can be undone after its decision (default 168h, a week)
+//	PIEGEN_DRILL_EVERY    how often the refund drill pays ₹1 to drill@piegen and refunds it (default 168h; "off")
 //	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
 //	PIEGEN_MIGRATE        "false" to skip applying migrations at start (default true)
 package main
@@ -57,6 +59,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/reconcile"
+	"github.com/shivemn/piegen/gateway/internal/reversal"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/server"
 	"github.com/shivemn/piegen/gateway/internal/stepup"
@@ -131,6 +134,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return fmt.Errorf("PIEGEN_APPROVAL_TTL: want at least 1m and under the budget hold (%s), got %q",
 				budgets.HoldTTL(), os.Getenv("PIEGEN_APPROVAL_TTL"))
 		}
+		undoWindow, err := time.ParseDuration(envOr("PIEGEN_UNDO_WINDOW", "168h"))
+		if err != nil || undoWindow < time.Minute {
+			return fmt.Errorf("PIEGEN_UNDO_WINDOW: want a duration of at least 1m, got %q", os.Getenv("PIEGEN_UNDO_WINDOW"))
+		}
 		features := risk.RedisFeatures{Client: rdb}
 		scorer, desc, err := risk.FromConfig(risk.Config{
 			Scorer: os.Getenv("PIEGEN_RISK_SCORER"), Payee: os.Getenv("PIEGEN_PAYEE_RISK"),
@@ -141,7 +148,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("risk scoring", "scorer", desc)
 		decider := &pipeline.Pipeline{
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn, ApprovalTTL: approvalTTL, StepUpAbove: stepUpAbove},
+			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn, ApprovalTTL: approvalTTL, StepUpAbove: stepUpAbove, UndoWindow: undoWindow},
 			Fatigue: guard, Log: log,
 		}
 		deps := api.Deps{
@@ -175,14 +182,29 @@ func run(ctx context.Context, log *slog.Logger) error {
 			if len(secret) < 16 {
 				return fmt.Errorf("PIEGEN_WEBHOOK_SECRET must be at least 16 characters when PIEGEN_RAIL_URL is set")
 			}
+			client := &railsim.Client{BaseURL: railURL}
+			payer := envOr("PIEGEN_PAYER_VPA", "user@piegen")
 			svc := &payments.Service{
-				Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn}, Budget: budgets,
-				PayerVPA: envOr("PIEGEN_PAYER_VPA", "user@piegen"), History: features, Log: log,
+				Rail: client, Store: store.Payments{DB: conn}, Budget: budgets,
+				PayerVPA: payer, History: features, Log: log,
 			}
+			reversals := store.Reversals{DB: conn}
+			deps.Reversals = &reversal.Service{Store: reversals, Rail: client, RailName: client.Name(), Budget: budgets,
+				Alerts: deps.Push, Agents: reversals, Holds: budgets, Log: log}
 			deps.Payments = svc
 			deps.Approvals.Payments = svc
 			rec.Payments = svc
-			deps.RailWebhook = &railsim.Webhook{Secret: []byte(secret), Apply: svc.Apply, Log: log}
+			rec.Reversals = deps.Reversals
+			deps.RailWebhook = &railsim.Webhook{Secret: []byte(secret), Apply: svc.Apply, ApplyRefund: deps.Reversals.ApplyRefund, Log: log}
+			if every := envOr("PIEGEN_DRILL_EVERY", "168h"); every != "off" {
+				d, err := time.ParseDuration(every)
+				if err != nil || d < time.Minute {
+					return fmt.Errorf("PIEGEN_DRILL_EVERY: want a duration of at least 1m or \"off\", got %q", every)
+				}
+				drill := &reversal.Drill{Rail: client, Store: reversals, PayerVPA: payer, Every: d, Log: log}
+				go drill.Run(ctx, min(d, time.Hour))
+				log.Info("refund drill scheduled", "every", d)
+			}
 		} else {
 			log.Warn("PIEGEN_RAIL_URL is not set: authorised payments are not sent to a rail")
 		}

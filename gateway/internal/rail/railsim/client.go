@@ -22,7 +22,10 @@ type Client struct {
 	HTTP    *http.Client // default: 5 s timeout
 }
 
-var _ rail.Rail = (*Client)(nil)
+var (
+	_ rail.Rail     = (*Client)(nil)
+	_ rail.Refunder = (*Client)(nil)
+)
 
 func (c *Client) Name() string { return "railsim" }
 
@@ -43,17 +46,45 @@ func (w wireTxn) txn() (rail.Txn, error) {
 		ID: w.ID, ClientRef: w.ClientRef, PayeeVPA: w.PayeeVPA, Amount: domain.Money(w.AmountPaise),
 		FailureCode: w.FailureCode, BankReference: w.BankReference, UpdatedAt: w.UpdatedAt,
 	}
-	switch w.Status {
-	case "PENDING":
-		t.Status = rail.Pending
-	case "SUCCESS":
-		t.Status = rail.Settled
-	case "FAILURE":
-		t.Status = rail.Failed
-	default:
-		return rail.Txn{}, fmt.Errorf("railsim: unknown status %q", w.Status)
+	st, err := status(w.Status)
+	if err != nil {
+		return rail.Txn{}, err
 	}
+	t.Status = st
 	return t, nil
+}
+
+// wireRefund is the simulator's refund JSON.
+type wireRefund struct {
+	ID            string    `json:"id"`
+	ClientRef     string    `json:"client_ref"`
+	TxnID         string    `json:"txn_id"`
+	AmountPaise   int64     `json:"amount_paise"`
+	Status        string    `json:"status"`
+	FailureCode   string    `json:"failure_code"`
+	BankReference string    `json:"bank_reference"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+func (w wireRefund) refund() (rail.Refund, error) {
+	st, err := status(w.Status)
+	if err != nil {
+		return rail.Refund{}, err
+	}
+	return rail.Refund{ID: w.ID, ClientRef: w.ClientRef, TxnID: w.TxnID, Amount: domain.Money(w.AmountPaise),
+		Status: st, FailureCode: w.FailureCode, BankReference: w.BankReference, UpdatedAt: w.UpdatedAt}, nil
+}
+
+func status(s string) (rail.Status, error) {
+	switch s {
+	case "PENDING":
+		return rail.Pending, nil
+	case "SUCCESS":
+		return rail.Settled, nil
+	case "FAILURE":
+		return rail.Failed, nil
+	}
+	return "", fmt.Errorf("railsim: unknown status %q", s)
 }
 
 // Submit starts a payment, or returns the one already started for ClientRef.
@@ -62,18 +93,48 @@ func (c *Client) Submit(ctx context.Context, p rail.Payment) (rail.Txn, error) {
 		"client_ref": p.ClientRef, "payer_vpa": p.PayerVPA, "payee_vpa": p.PayeeVPA,
 		"amount_paise": int64(p.Amount), "note": p.Note,
 	})
-	return c.call(ctx, http.MethodPost, "/pay", body)
+	return c.txn(ctx, http.MethodPost, "/pay", body)
 }
 
 // Status reads a transaction.
 func (c *Client) Status(ctx context.Context, txnID string) (rail.Txn, error) {
-	return c.call(ctx, http.MethodGet, "/txn/"+txnID, nil)
+	return c.txn(ctx, http.MethodGet, "/txn/"+txnID, nil)
 }
 
-func (c *Client) call(ctx context.Context, method, path string, body []byte) (rail.Txn, error) {
+// Refund starts a refund, or returns the one already started for the same
+// (TxnID, ClientRef).
+func (c *Client) Refund(ctx context.Context, r rail.RefundRequest) (rail.Refund, error) {
+	body, _ := json.Marshal(map[string]any{
+		"client_ref": r.ClientRef, "txn_id": r.TxnID, "amount_paise": int64(r.Amount), "reason": r.Reason,
+	})
+	return c.refund(ctx, http.MethodPost, "/refund", body)
+}
+
+// RefundStatus reads a refund.
+func (c *Client) RefundStatus(ctx context.Context, refundID string) (rail.Refund, error) {
+	return c.refund(ctx, http.MethodGet, "/refund/"+refundID, nil)
+}
+
+func (c *Client) txn(ctx context.Context, method, path string, body []byte) (rail.Txn, error) {
+	var w wireTxn
+	if err := c.call(ctx, method, path, body, &w); err != nil {
+		return rail.Txn{}, err
+	}
+	return w.txn()
+}
+
+func (c *Client) refund(ctx context.Context, method, path string, body []byte) (rail.Refund, error) {
+	var w wireRefund
+	if err := c.call(ctx, method, path, body, &w); err != nil {
+		return rail.Refund{}, err
+	}
+	return w.refund()
+}
+
+func (c *Client) call(ctx context.Context, method, path string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, bytes.NewReader(body))
 	if err != nil {
-		return rail.Txn{}, err
+		return err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -84,28 +145,27 @@ func (c *Client) call(ctx context.Context, method, path string, body []byte) (ra
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return rail.Txn{}, fmt.Errorf("railsim %s %s: %w", method, path, err)
+		return fmt.Errorf("railsim %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return rail.Txn{}, err
+		return err
 	}
 
 	switch {
 	case resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted:
-		var w wireTxn
-		if err := json.Unmarshal(raw, &w); err != nil {
-			return rail.Txn{}, fmt.Errorf("railsim: bad transaction JSON: %w", err)
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("railsim: bad JSON from %s: %w", path, err)
 		}
-		return w.txn()
+		return nil
 	case resp.StatusCode == http.StatusNotFound:
-		return rail.Txn{}, rail.ErrNotFound
+		return rail.ErrNotFound
 	case resp.StatusCode == http.StatusUnprocessableEntity:
 		var e struct{ Code, Message string }
 		_ = json.Unmarshal(raw, &e)
-		return rail.Txn{}, &rail.RejectedError{Code: e.Code, Message: e.Message}
+		return &rail.RejectedError{Code: e.Code, Message: e.Message}
 	default:
-		return rail.Txn{}, fmt.Errorf("railsim %s %s: HTTP %d", method, path, resp.StatusCode)
+		return fmt.Errorf("railsim %s %s: HTTP %d", method, path, resp.StatusCode)
 	}
 }

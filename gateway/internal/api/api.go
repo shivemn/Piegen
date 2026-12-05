@@ -23,6 +23,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/push"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
+	"github.com/shivemn/piegen/gateway/internal/reversal"
 	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
@@ -41,6 +42,7 @@ type Deps struct {
 	Approvals   *approvals.Service // optional: the user's approval inbox
 	PINs        *stepup.Service    // optional: lets users set the step-up PIN
 	Agents      AgentAdmin         // optional: lets users reinstate a suspended agent
+	Reversals   *reversal.Service  // optional: undo and the kill switch
 	Push        *push.Service      // optional: approval requests by web push
 	PushKey     []byte             // the VAPID public key browsers subscribe with
 	Receipts    *receipt.Signer    // optional: signs receipts
@@ -87,6 +89,8 @@ type Decider interface {
 //	POST /v1/approvals/{id}/deny      user  refuse it (hold released)
 //	POST /v1/users/me/pin             user  set the step-up PIN ({"pin"}, plus {"current_pin"} to change it)
 //	POST /v1/agents/{id}/reinstate    user  make a suspended agent active again
+//	POST /v1/intents/{id}/undo        user  refund a settled payment (200 reversed, 202 still reversing)
+//	POST /v1/agents/{id}/contain      user  kill switch: revoke, cancel approvals, reverse payments
 //	POST /v1/push/pairings            user  a one-time link that subscribes a browser to approval requests
 //	GET  /v1/push/key                 open  the VAPID public key for PushManager.subscribe
 //	POST /v1/push/subscriptions       code  save a browser's subscription (pairing code in the body)
@@ -314,6 +318,35 @@ func Handler(d Deps) http.Handler {
 				d.log().Warn("fatigue count not reset", "agent", id, "err", err)
 			}
 			writeJSON(w, http.StatusOK, map[string]string{"agent_id": id, "status": "active"})
+		}))
+	}
+	if d.Reversals != nil {
+		mux.Handle("POST /v1/intents/{id}/undo", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			job, err := d.Reversals.Undo(r.Context(), p.ID, r.PathValue("id"))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := reversalToJSON(job)
+			switch job.Plan.Status {
+			case domain.ReversalDone:
+				writeJSON(w, http.StatusOK, out)
+			case domain.ReversalFailed:
+				writeJSON(w, http.StatusBadGateway, map[string]any{"error": "refund_failed",
+					"message": "the refund failed; try again, or ask the payee", "reversal": out})
+			default: // executing, or planned for a retry
+				writeJSON(w, http.StatusAccepted, out)
+			}
+		}))
+		mux.Handle("POST /v1/agents/{id}/contain", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			sum, err := d.Reversals.Contain(r.Context(), p.ID, r.PathValue("id"))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, sum)
 		}))
 	}
 	if d.PINs != nil {
@@ -562,6 +595,36 @@ type ApprovalJSON struct {
 	DecidedVia  string     `json:"decided_via,omitempty"`
 }
 
+// ReversalJSON is a payment's reversal: the plan and how its runs went.
+type ReversalJSON struct {
+	IntentID        string     `json:"intent_id"`
+	State           string     `json:"state"` // the payment's state
+	AmountPaise     int64      `json:"amount_paise"`
+	Kind            string     `json:"kind"`
+	Status          string     `json:"status"`
+	Attempts        int        `json:"attempts"`
+	RequestedVia    string     `json:"requested_via,omitempty"`
+	RefundID        string     `json:"refund_id,omitempty"`
+	ReversibleUntil *time.Time `json:"reversible_until,omitempty"`
+	NextAttemptAt   *time.Time `json:"next_attempt_at,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+}
+
+func reversalToJSON(j reversal.Job) ReversalJSON {
+	out := ReversalJSON{IntentID: j.Intent.ID, State: string(j.Intent.State), AmountPaise: int64(j.Intent.Amount),
+		Kind: string(j.Plan.Kind), Status: string(j.Plan.Status), Attempts: j.Attempts, RequestedVia: string(j.Via),
+		RefundID: j.RefundID, LastError: j.LastError}
+	if !j.Plan.ReversibleUntil.IsZero() {
+		t := j.Plan.ReversibleUntil.UTC()
+		out.ReversibleUntil = &t
+	}
+	if !j.NextAttemptAt.IsZero() {
+		t := j.NextAttemptAt.UTC()
+		out.NextAttemptAt = &t
+	}
+	return out
+}
+
 func approvalToJSON(v approvals.View) ApprovalJSON {
 	rs := make([]string, 0, len(v.Reasons))
 	for _, r := range v.Reasons {
@@ -656,6 +719,18 @@ func writeErr(w http.ResponseWriter, err error) {
 			"locked_until": lockedPIN.Until.UTC()})
 	case errors.Is(err, approvals.ErrExpired):
 		writeJSON(w, http.StatusGone, errBody("approval_expired", "this approval expired; the payment did not go ahead"))
+	case errors.Is(err, reversal.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, errBody("not_found", "no such payment"))
+	case errors.Is(err, reversal.ErrAgentNotFound):
+		writeJSON(w, http.StatusNotFound, errBody("not_found", "no such agent"))
+	case errors.Is(err, reversal.ErrReversed):
+		writeJSON(w, http.StatusConflict, errBody("already_reversed", "this payment was already undone"))
+	case errors.Is(err, reversal.ErrNotSettled):
+		writeJSON(w, http.StatusConflict, errBody("not_settled", err.Error()))
+	case errors.Is(err, reversal.ErrIrreversible):
+		writeJSON(w, http.StatusConflict, errBody("irreversible", "this payment cannot be undone"))
+	case errors.Is(err, reversal.ErrWindowPassed):
+		writeJSON(w, http.StatusConflict, errBody("undo_window_passed", err.Error()))
 	case errors.Is(err, mandates.ErrNotActive):
 		writeJSON(w, http.StatusConflict, errBody("not_active", err.Error()))
 	default:

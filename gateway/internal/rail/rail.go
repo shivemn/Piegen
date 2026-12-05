@@ -1,6 +1,6 @@
 // Package rail is how the gateway moves money. A Rail submits payments and
 // reports their status; the UPI simulator is the first one, and Razorpay's
-// test mode is the second (task 31).
+// test mode is the second (task 52).
 package rail
 
 import (
@@ -48,6 +48,35 @@ type Rail interface {
 	Name() string
 	Submit(ctx context.Context, p Payment) (Txn, error)
 	Status(ctx context.Context, txnID string) (Txn, error)
+}
+
+// RefundRequest asks the rail to give a settled payment's money back.
+// ClientRef identifies the attempt: the same (TxnID, ClientRef) always
+// returns the same refund, so a retried call never refunds twice.
+type RefundRequest struct {
+	ClientRef string
+	TxnID     string
+	Amount    domain.Money
+	Reason    string
+}
+
+// Refund is the rail's view of a refund.
+type Refund struct {
+	ID            string
+	ClientRef     string
+	TxnID         string
+	Amount        domain.Money
+	Status        Status
+	FailureCode   string
+	BankReference string
+	UpdatedAt     time.Time
+}
+
+// Refunder gives settled payments back. Rails that support undo implement
+// it alongside Rail.
+type Refunder interface {
+	Refund(ctx context.Context, r RefundRequest) (Refund, error)
+	RefundStatus(ctx context.Context, refundID string) (Refund, error)
 }
 
 // RejectedError means the rail refused the payment for good (unknown payee,

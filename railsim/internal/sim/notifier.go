@@ -17,7 +17,7 @@ import (
 // events and a Refund for refund.* events.
 type Event struct {
 	ID        string          `json:"id"`
-	Type      string          `json:"type"` // payment.succeeded | payment.failed | refund.succeeded
+	Type      string          `json:"type"` // payment.succeeded | payment.failed | refund.succeeded | refund.failed
 	CreatedAt time.Time       `json:"created_at"`
 	Data      json.RawMessage `json:"data"`
 }
@@ -47,9 +47,13 @@ func (w *WebhookSender) TxnSettled(t Txn, copies int) {
 	w.queue(typ, t.UpdatedAt, t, copies)
 }
 
-// RefundSettled sends a refund.succeeded event in the background.
+// RefundSettled sends a refund.succeeded (or refund.failed) event in the background.
 func (w *WebhookSender) RefundSettled(r Refund, copies int) {
-	w.queue("refund.succeeded", r.UpdatedAt, r, copies)
+	typ := "refund.succeeded"
+	if r.Status == StatusFailure {
+		typ = "refund.failed"
+	}
+	w.queue(typ, r.UpdatedAt, r, copies)
 }
 
 // queue sends the event copies times, one after another, all with the same ID.

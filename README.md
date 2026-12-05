@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
 
 It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
 
-> **Status:** Phases 0 to D are done: domain model, append-only ledger and outbox; a UPI simulator; signed requests ([spec](docs/request-signing.md)) and mandates; the decision pipeline (embedded OPA policy, Redis budgets, risk score) and rail client, so a payment goes from request to settled on the simulator; a reconciler for anything left open; signed receipts anyone can check offline; and a LightGBM risk model ([results](ml/README.md)) evaluated in pure Go, with scorers chosen by config. In phase E, payments that need a person wait in an approval queue and reach the user's phone by web push, with one-time approval links; large ones also need the user's PIN, and an agent that asks for approval too often is suspended. See the [build plan](docs/design.md#build-plan).
+> **Status:** Phases 0 to D are done: domain model, append-only ledger and outbox; a UPI simulator; signed requests ([spec](docs/request-signing.md)) and mandates; the decision pipeline (embedded OPA policy, Redis budgets, risk score) and rail client, so a payment goes from request to settled on the simulator; a reconciler for anything left open; signed receipts anyone can check offline; and a LightGBM risk model ([results](ml/README.md)) evaluated in pure Go, with scorers chosen by config. In phase E, payments that need a person wait in an approval queue and reach the user's phone by web push, with one-time approval links; large ones also need the user's PIN, and an agent that asks for approval too often is suspended. Any settled payment can be undone within a week (a refund, written as `reversed` in the ledger), one call contains a compromised agent, and a weekly drill proves refunds still work. See the [build plan](docs/design.md#build-plan).
 
 ## Why
 
@@ -63,6 +63,16 @@ POST /v1/push/pairings          ->  {"url": "http://localhost:8080/push/pair#cod
 ```
 
 Open the link on the device and tap "Turn on notifications". Payments over ₹5,000 (`PIEGEN_STEP_UP_ABOVE`) also need your PIN, set once with `POST /v1/users/me/pin`. If an agent asks for approval more than 5 times in an hour (`PIEGEN_APPROVALS_PER_HOUR`), it is suspended and you get an alert; `POST /v1/agents/{id}/reinstate` brings it back. Each notification carries a one-time link to an approval page with the reasons; it works once, and not after the approval expires. Without notifications, `GET /v1/approvals` is the inbox. Web push needs HTTPS except on `localhost`, so to try it on a phone, expose the gateway through an HTTPS tunnel and set `PIEGEN_PUBLIC_URL` to that address. On iPhone, add the page to the Home Screen first.
+
+### Undo a payment, or contain an agent
+
+```sh
+# signed as the user:
+POST /v1/intents/{id}/undo        # refund one payment: 200 reversed, 202 while the refund is on its way
+POST /v1/agents/{id}/contain      # kill switch: revoke the agent, cancel its approvals, refund its payments
+```
+
+Every payment gets its reversal plan in the same transaction as its decision, before any money moves. Undo runs it: the rail refunds the payment, the ledger gets a `reversed` row, and the amount goes back to the mandate's budget. A payment can be undone for a week after it is made (`PIEGEN_UNDO_WINDOW`). A refund that fails is retried twice more, then flagged to you with a push alert; you can press Undo again later. The kill switch revokes the agent (its signatures stop working at once), cancels its pending approvals, refunds its settled payments newest first, and returns a summary of what came back. Payments still in flight when it ran are refunded once they settle. Every week (`PIEGEN_DRILL_EVERY`) the gateway pays ₹1 to a drill payee and refunds it, so a broken refund path shows up before anyone needs it.
 
 ### Check a receipt
 
@@ -123,7 +133,7 @@ docs/           design, ADRs, diagrams
 | B | UPI simulator | 8-12 | done |
 | C | Gateway core | 13-22 | done |
 | D | Risk scoring | 23-27 | done |
-| E | Approvals and undo | 28-32 | 28-30 done |
+| E | Approvals and undo | 28-32 | done |
 | F | MCP server, demo agent, red team | 33-38 | |
 | G | Dashboard | 39-43 | |
 | H | Proving it: tracing, load, security | 44-47 | |

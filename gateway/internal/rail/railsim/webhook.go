@@ -61,14 +61,16 @@ func Verify(secret []byte, header string, body []byte, now time.Time, tolerance 
 	return errSignature
 }
 
-// Webhook receives the simulator's payment events and hands each settled or
-// failed transaction to Apply. Duplicates are expected: Apply is idempotent.
+// Webhook receives the simulator's events and hands each settled or failed
+// payment to Apply, and each settled or failed refund to ApplyRefund.
+// Duplicates are expected: both are idempotent.
 type Webhook struct {
-	Secret    []byte
-	Apply     func(ctx context.Context, t rail.Txn) error
-	Now       func() time.Time
-	Tolerance time.Duration // default 5 minutes
-	Log       *slog.Logger
+	Secret      []byte
+	Apply       func(ctx context.Context, t rail.Txn) error
+	ApplyRefund func(ctx context.Context, r rail.Refund) error // nil: refund events are acknowledged and ignored
+	Now         func() time.Time
+	Tolerance   time.Duration // default 5 minutes
+	Log         *slog.Logger
 }
 
 func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -99,32 +101,47 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad event", http.StatusBadRequest)
 		return
 	}
-	if ev.Type != "payment.succeeded" && ev.Type != "payment.failed" {
-		w.WriteHeader(http.StatusNoContent) // refunds are handled with reversals (task 26)
-		return
-	}
-	var wt wireTxn
-	if err := json.Unmarshal(ev.Data, &wt); err != nil {
-		http.Error(w, "bad transaction", http.StatusBadRequest)
-		return
-	}
-	t, err := wt.txn()
-	if err != nil {
-		http.Error(w, "bad transaction", http.StatusBadRequest)
+	var apply func() (string, error)
+	switch ev.Type {
+	case "payment.succeeded", "payment.failed":
+		var wt wireTxn
+		err := json.Unmarshal(ev.Data, &wt)
+		t, terr := wt.txn()
+		if err != nil || terr != nil {
+			http.Error(w, "bad transaction", http.StatusBadRequest)
+			return
+		}
+		apply = func() (string, error) { return t.ID, h.Apply(r.Context(), t) }
+	case "refund.succeeded", "refund.failed":
+		if h.ApplyRefund == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var wr wireRefund
+		err := json.Unmarshal(ev.Data, &wr)
+		rf, rerr := wr.refund()
+		if err != nil || rerr != nil {
+			http.Error(w, "bad refund", http.StatusBadRequest)
+			return
+		}
+		apply = func() (string, error) { return rf.ID, h.ApplyRefund(r.Context(), rf) }
+	default:
+		w.WriteHeader(http.StatusNoContent) // an event type this gateway doesn't use
 		return
 	}
 
-	switch err := h.Apply(r.Context(), t); {
+	id, err := apply()
+	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, rail.ErrRetryLater):
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
 	case errors.Is(err, rail.ErrBadEvent):
-		h.log().Error("webhook does not match a payment", "event", ev.ID, "txn", t.ID, "err", err)
+		h.log().Error("webhook does not match a payment", "event", ev.ID, "rail_id", id, "err", err)
 		http.Error(w, "does not match a payment", http.StatusUnprocessableEntity)
 	default:
-		h.log().Error("webhook apply failed", "event", ev.ID, "txn", t.ID, "err", err)
+		h.log().Error("webhook apply failed", "event", ev.ID, "rail_id", id, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }

@@ -23,6 +23,9 @@ type Fault struct {
 	// FailWith makes payments FAIL at settlement with this code (for example
 	// BANK_DECLINED), after any settle delay: a late failure.
 	FailWith string `json:"fail_with,omitempty"`
+	// RefundFailWith makes refunds of this payee's payments FAIL with this
+	// code when they settle; the payer is not credited.
+	RefundFailWith string `json:"refund_fail_with,omitempty"`
 }
 
 // MaxFaultDelayMS bounds both delays.
@@ -40,6 +43,8 @@ func (f Fault) validate() error {
 		return &Error{CodeInvalidFault, fmt.Sprintf("response_delay_ms must be 0-%d", MaxFaultDelayMS)}
 	case f.FailWith != "" && !failCode.MatchString(f.FailWith):
 		return &Error{CodeInvalidFault, "fail_with must be an upper-case code such as BANK_DECLINED"}
+	case f.RefundFailWith != "" && !failCode.MatchString(f.RefundFailWith):
+		return &Error{CodeInvalidFault, "refund_fail_with must be an upper-case code such as REFUND_DECLINED"}
 	}
 	return nil
 }
