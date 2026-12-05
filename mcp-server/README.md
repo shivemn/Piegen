@@ -31,6 +31,10 @@ PIEGEN_GATEWAY_URL=http://localhost:8080 PIEGEN_AGENT_ID=agt_shopper PIEGEN_AGEN
 
 The server speaks MCP over stdio, so everything it logs goes to stderr.
 
+## Use it from Claude Desktop
+
+See [the demo](../docs/demo/claude-desktop.md): `go run ./gateway/cmd/piegen-demo -write-config` registers a demo agent, signs a mandate and adds this server to Claude Desktop's config. `npm run demo` makes the same calls from a script.
+
 ## Check it with the MCP Inspector
 
 ```sh
