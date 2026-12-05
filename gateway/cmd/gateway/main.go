@@ -158,6 +158,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 			Decider:  decider,
 			Ledger:   store.Ledger{DB: conn},
 			Log:      log,
+
+			AgentMandates: store.Mandates{DB: conn},
+			Budgets:       budgets,
 		}
 		if deps.Receipts, err = receiptSigner(log); err != nil {
 			return err

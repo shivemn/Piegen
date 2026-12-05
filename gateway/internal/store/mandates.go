@@ -62,7 +62,27 @@ func (s Mandates) Version(ctx context.Context, id string, version int) (domain.M
 	return scanMandate(row)
 }
 
-func scanMandate(row *sql.Row) (domain.Mandate, error) {
+// ForAgent returns the latest version of each of the agent's mandates,
+// whatever its status; callers filter with Usable.
+func (s Mandates) ForAgent(ctx context.Context, agentID string) ([]domain.Mandate, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT ON (id) `+mandateColumns+` FROM mandates
+		WHERE agent_id = $1 ORDER BY id, version DESC`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Mandate
+	for rows.Next() {
+		m, err := scanMandate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func scanMandate(row interface{ Scan(...any) error }) (domain.Mandate, error) {
 	var m domain.Mandate
 	var payees, cats, status string
 	var total, perTxn, approval int64

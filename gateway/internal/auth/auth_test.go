@@ -286,3 +286,21 @@ func TestSpecExampleMatchesCode(t *testing.T) {
 		t.Fatalf("the spec's example is out of date; it should read:\n%s", want)
 	}
 }
+
+// The same vector is pinned in mcp-server/test/signing.test.ts, so the Go
+// verifier and the TypeScript signer can't drift apart.
+func TestSigningVectorMatchesTheMCPServer(t *testing.T) {
+	seed := make([]byte, 32)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+	key := ed25519.NewKeyFromSeed(seed)
+	if got := base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)); got != "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=" {
+		t.Fatalf("public key %s", got)
+	}
+	msg := StringToSign("POST", "/v1/intents", "agt_01", 1764756000, "n0nce-1234567890ab", []byte(`{"amount_paise":45000}`))
+	const want = "cAp7TVMhnfnEKc7YB4LXtRkGVEuKP9etr77E/olQsDR5FtIRUGMCuwz5iNYpTpCjweryklXRYA6v0vG9EOZ4AA=="
+	if got := base64.StdEncoding.EncodeToString(ed25519.Sign(key, msg)); got != want {
+		t.Fatalf("signature %s, want %s", got, want)
+	}
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@piegen/mcp-server",
+  "version": "0.1.0",
+  "description": "MCP server that lets an AI agent pay over UPI through the Piegen gateway",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "piegen-mcp": "dist/src/index.js"
+  },
+  "files": [
+    "dist/src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test \"dist/test/*.test.js\"",
+    "start": "node dist/src/index.js",
+    "inspect": "tsc -p . && npx @modelcontextprotocol/inspector node dist/src/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}

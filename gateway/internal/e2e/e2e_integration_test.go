@@ -171,20 +171,22 @@ func setup(t *testing.T) *env {
 		// Approving over ₹700 needs the PIN (the mandate's threshold is ₹500, its cap ₹800).
 		Recorder: store.Decisions{DB: conn, StepUpAbove: domain.Rupees(700)}}
 	gw.Config.Handler = api.Handler(api.Deps{
-		Verifier:    &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
-		Mandates:    &mandates.Service{Store: store.Mandates{DB: conn}},
-		Intents:     &intents.Service{Store: store.Intents{DB: conn}},
-		Decider:     e.decider,
-		Payments:    svc,
-		RailWebhook: webhook,
-		Receipts:    signer,
-		Approvals:   approvalsSvc,
-		PINs:        pins,
-		Agents:      agentAdmin{store.Agents{DB: conn}, guard},
-		Push:        pushSvc,
-		PushKey:     vapid.PublicKey(),
-		Reversals:   e.reversals,
-		Ledger:      store.Ledger{DB: conn},
+		Verifier:      &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
+		Mandates:      &mandates.Service{Store: store.Mandates{DB: conn}},
+		Intents:       &intents.Service{Store: store.Intents{DB: conn}},
+		Decider:       e.decider,
+		Payments:      svc,
+		RailWebhook:   webhook,
+		Receipts:      signer,
+		Approvals:     approvalsSvc,
+		PINs:          pins,
+		Agents:        agentAdmin{store.Agents{DB: conn}, guard},
+		Push:          pushSvc,
+		PushKey:       vapid.PublicKey(),
+		Reversals:     e.reversals,
+		AgentMandates: store.Mandates{DB: conn},
+		Budgets:       budgets,
+		Ledger:        store.Ledger{DB: conn},
 	})
 	gw.Start()
 	t.Cleanup(gw.Close)

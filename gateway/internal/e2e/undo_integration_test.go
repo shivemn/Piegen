@@ -417,3 +417,45 @@ func waitUntil(t *testing.T, ok func() bool) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestAgentReadsItsMandatesAndBudget(t *testing.T) {
+	e := setup(t)
+	e.bigMandate()
+	exec(t, e.db, `INSERT INTO agents (id, user_id, name, public_key) VALUES ('agt_other', 'usr_2', 'other', decode(repeat('44', 32), 'hex'))`)
+	exec(t, e.db, `INSERT INTO mandates (id, version, user_id, agent_id, purpose, total_cap_paise, per_txn_cap_paise,
+		approval_threshold_paise, allowed_payees, valid_from, valid_until, signature)
+		VALUES ('man_old', 1, 'usr_1', 'agt_shopper', 'last month', 100000, 10000, 5000,
+		'{dairy@ybl}', now() - interval '40 days', now() - interval '10 days', decode(repeat('33', 64), 'hex')),
+		('man_theirs', 1, 'usr_2', 'agt_other', 'not yours', 100000, 10000, 5000,
+		'{dairy@ybl}', now() - interval '1 hour', now() + interval '1 day', decode(repeat('33', 64), 'hex'))`)
+
+	var list struct{ Mandates []api.MandateJSON }
+	if code := e.signed(e.agentID, e.key, http.MethodGet, "/v1/agents/me/mandates", nil, &list); code != http.StatusOK {
+		t.Fatalf("list: %d", code)
+	}
+	var ids []string
+	for _, m := range list.Mandates {
+		ids = append(ids, m.ID)
+		if m.Signature != "" || m.UserID != "" {
+			t.Fatalf("list leaks %+v", m)
+		}
+	}
+	if strings.Join(ids, ",") != "man_big,man_weekly01" {
+		t.Fatalf("mandates %v", ids)
+	}
+
+	e.settled("dairy@ybl", 12000, "order-1")
+	e.park("order-2") // ₹600 held
+	var b api.BudgetJSON
+	if code := e.signed(e.agentID, e.key, http.MethodGet, "/v1/mandates/man_weekly01/budget", nil, &b); code != http.StatusOK ||
+		b.SpentPaise != 12000 || b.HeldPaise != 60000 || b.RemainingPaise != 200000-72000 || !b.Usable || b.PerTxnCapPaise != 80000 {
+		t.Fatalf("budget: %d %+v", code, b)
+	}
+	var x struct{ Error string }
+	if code := e.signed(e.agentID, e.key, http.MethodGet, "/v1/mandates/man_theirs/budget", nil, &x); code != http.StatusNotFound {
+		t.Fatalf("another agent's budget: %d", code)
+	}
+	if code := e.as("usr_1", http.MethodGet, "/v1/agents/me/mandates", &x); code != http.StatusForbidden {
+		t.Fatalf("a user key on an agent route: %d", code)
+	}
+}

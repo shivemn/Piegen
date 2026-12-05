@@ -147,6 +147,8 @@ Agents talk to the MCP server; the MCP server, the dashboard and the simulator t
 | --- | --- | --- |
 | `POST /v1/intents` | MCP server (signed by agent) | Create and decide a payment |
 | `GET /v1/intents/{id}` | MCP server, dashboard | State, decision, receipt |
+| `GET /v1/agents/me/mandates` | MCP server | The agent's usable mandates and their limits |
+| `GET /v1/mandates/{id}/budget` | MCP server | Spent, held and remaining on one of the agent's mandates |
 | `POST /v1/mandates` | Dashboard (user) | Create and sign a mandate |
 | `POST /v1/mandates/{id}/revoke` | Dashboard | End a mandate early |
 | `POST /v1/approvals/{id}` | Dashboard approval page | Approve or deny a parked payment |
@@ -371,7 +373,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 
 ### Phase F: Agent side (6 tasks)
 
-- [ ] **33. MCP server** (MVP): TypeScript, tools `pay`, `check_budget`, `get_payment`, `list_mandates`, request signing. Done when MCP Inspector lists and calls every tool.
+- [x] **33. MCP server** (MVP): TypeScript, tools `pay`, `check_budget`, `get_payment`, `list_mandates`, request signing. Done when MCP Inspector lists and calls every tool.
 - [ ] **34. Claude Desktop demo** (MVP): connect the MCP server, scripted happy-path purchase. Done when a recorded run settles a payment.
 - [ ] **35. Merchant pages** (MVP): a normal grocery store and a malicious store with a planted injection. Done when both are served by the simulator.
 - [ ] **36. Demo shopping agent** (MVP): LangGraph.js agent on a free OpenRouter model that browses, picks items and pays. Done when it completes a purchase within the mandate.

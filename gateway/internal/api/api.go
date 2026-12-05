@@ -47,7 +47,11 @@ type Deps struct {
 	PushKey     []byte             // the VAPID public key browsers subscribe with
 	Receipts    *receipt.Signer    // optional: signs receipts
 	Ledger      Ledger             // optional: receipts' ledger rows and /v1/ledger/verify
-	Log         *slog.Logger
+	// AgentMandates and Budgets, both optional, let an agent read its own
+	// mandates and what is left of them.
+	AgentMandates AgentMandates
+	Budgets       Budgets
+	Log           *slog.Logger
 }
 
 // Ledger reads the hash-chained ledger.
@@ -60,6 +64,17 @@ type Ledger interface {
 type AgentAdmin interface {
 	Reinstate(ctx context.Context, userID, agentID string) (bool, error)
 	ResetFatigue(ctx context.Context, agentID string) error
+}
+
+// AgentMandates reads mandates for the agent they were granted to.
+type AgentMandates interface {
+	ForAgent(ctx context.Context, agentID string) ([]domain.Mandate, error)
+	Latest(ctx context.Context, id string) (domain.Mandate, error)
+}
+
+// Budgets reads a mandate's spent and held money.
+type Budgets interface {
+	State(ctx context.Context, mandateID string) (spent, held domain.Money, err error)
 }
 
 // Submitter sends authorised payments to the rail.
@@ -83,6 +98,8 @@ type Decider interface {
 //	POST /v1/intents                  agent start a payment and get the decision (201, or 200 for a retry)
 //	GET  /v1/intents/{id}             agent a payment's state and decision
 //	GET  /v1/intents/{id}/receipt     agent a signed receipt for the payment
+//	GET  /v1/agents/me/mandates       agent the agent's usable mandates and their limits
+//	GET  /v1/mandates/{id}/budget     agent spent, held and remaining on one of its mandates
 //	GET  /v1/approvals                user  payments waiting for this user
 //	GET  /v1/approvals/{id}           user  one approval, with the decision's reasons
 //	POST /v1/approvals/{id}/approve   user  let it go ahead (sent to the rail); {"pin"} for step-up
@@ -190,6 +207,50 @@ func Handler(d Deps) http.Handler {
 
 	if d.RailWebhook != nil {
 		mux.Handle("POST /v1/rail/webhooks", d.RailWebhook)
+	}
+	if d.AgentMandates != nil {
+		mux.Handle("GET /v1/agents/me/mandates", agent(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			all, err := d.AgentMandates.ForAgent(r.Context(), p.ID)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := []MandateJSON{}
+			now := time.Now()
+			for _, m := range all {
+				if m.Usable(now) {
+					j := toJSON(m)
+					j.Signature, j.UserID = "", ""
+					out = append(out, j)
+				}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"mandates": out})
+		}))
+	}
+	if d.AgentMandates != nil && d.Budgets != nil {
+		mux.Handle("GET /v1/mandates/{id}/budget", agent(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			m, err := d.AgentMandates.Latest(r.Context(), r.PathValue("id"))
+			if err == nil && m.AgentID != p.ID {
+				err = mandates.ErrNotFound // another agent's mandate is none of its business
+			}
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			spent, held, err := d.Budgets.State(r.Context(), m.ID)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, BudgetJSON{
+				MandateID: m.ID, Version: m.Version, Status: string(m.Status), Usable: m.Usable(time.Now()),
+				TotalCapPaise: int64(m.TotalCap), SpentPaise: int64(spent), HeldPaise: int64(held),
+				RemainingPaise: max(0, int64(m.TotalCap-spent-held)), PerTxnCapPaise: int64(m.PerTxnCap),
+				ApprovalThresholdPaise: int64(m.ApprovalThreshold), ValidUntil: m.ValidUntil.UTC(),
+			})
+		}))
 	}
 	if d.Receipts != nil && d.Ledger != nil {
 		mux.Handle("GET /v1/intents/{id}/receipt", agent(func(w http.ResponseWriter, r *http.Request) {
@@ -593,6 +654,22 @@ type ApprovalJSON struct {
 	ExpiresAt   time.Time  `json:"expires_at"`
 	DecidedAt   *time.Time `json:"decided_at,omitempty"`
 	DecidedVia  string     `json:"decided_via,omitempty"`
+}
+
+// BudgetJSON is what is left of a mandate. Remaining counts held money as
+// used: it may still be spent.
+type BudgetJSON struct {
+	MandateID              string    `json:"mandate_id"`
+	Version                int       `json:"version"`
+	Status                 string    `json:"status"`
+	Usable                 bool      `json:"usable"` // active and inside its validity window
+	TotalCapPaise          int64     `json:"total_cap_paise"`
+	SpentPaise             int64     `json:"spent_paise"`
+	HeldPaise              int64     `json:"held_paise"`
+	RemainingPaise         int64     `json:"remaining_paise"`
+	PerTxnCapPaise         int64     `json:"per_txn_cap_paise"`
+	ApprovalThresholdPaise int64     `json:"approval_threshold_paise"`
+	ValidUntil             time.Time `json:"valid_until"`
 }
 
 // ReversalJSON is a payment's reversal: the plan and how its runs went.
