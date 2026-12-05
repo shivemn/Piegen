@@ -44,6 +44,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/budget"
 	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/fatigue"
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/migrate"
@@ -54,6 +55,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/risk"
+	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
@@ -146,14 +148,18 @@ func setup(t *testing.T) *env {
 	svc := &payments.Service{Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn},
 		Budget: budgets, PayerVPA: "user@piegen"}
 	webhook.Apply = svc.Apply
-	approvalsSvc := &approvals.Service{Store: store.Approvals{DB: conn}, Payments: svc, Budget: budgets}
+	pins := &stepup.Service{Store: store.Users{DB: conn}, Iterations: 1000} // cheap hashes for tests
+	approvalsSvc := &approvals.Service{Store: store.Approvals{DB: conn}, Payments: svc, Budget: budgets, PINs: pins}
+	guard := fatigue.Guard{Client: rdb, Limit: 3}
 	vapid, _, _ := webpush.GenerateVAPID()
 	e.pushes = newPushService(t)
-	pushSvc := &push.Service{Store: store.Push{DB: conn}, Approvals: approvalsSvc, PublicURL: "http://piegen.test",
+	pushSvc := &push.Service{Store: store.Push{DB: conn}, Approvals: approvalsSvc, Owners: store.Agents{DB: conn}, PublicURL: "http://piegen.test",
 		Sender: &webpush.Sender{VAPID: vapid, Subject: "mailto:test@piegen.test", Hosts: []string{"127.0.0.1"}}}
 	e.payments = svc
 	e.decider = &pipeline.Pipeline{Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-		Budget: budgets, Risk: risk.None{}, Recorder: store.Decisions{DB: conn}}
+		Budget: budgets, Risk: risk.None{}, Fatigue: guard,
+		// Approving over ₹700 needs the PIN (the mandate's threshold is ₹500, its cap ₹800).
+		Recorder: store.Decisions{DB: conn, StepUpAbove: domain.Rupees(700)}}
 	gw.Config.Handler = api.Handler(api.Deps{
 		Verifier:    &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
 		Mandates:    &mandates.Service{Store: store.Mandates{DB: conn}},
@@ -163,6 +169,8 @@ func setup(t *testing.T) *env {
 		RailWebhook: webhook,
 		Receipts:    signer,
 		Approvals:   approvalsSvc,
+		PINs:        pins,
+		Agents:      agentAdmin{store.Agents{DB: conn}, guard},
 		Push:        pushSvc,
 		PushKey:     vapid.PublicKey(),
 		Ledger:      store.Ledger{DB: conn},
@@ -414,4 +422,13 @@ func fakeRail(t *testing.T, gatewayURL func() string, sw *railSwitches) string {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+type agentAdmin struct {
+	store.Agents
+	guard fatigue.Guard
+}
+
+func (a agentAdmin) ResetFatigue(ctx context.Context, agentID string) error {
+	return a.guard.Reset(ctx, agentID)
 }

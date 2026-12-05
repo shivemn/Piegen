@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/shivemn/piegen/gateway/internal/domain"
@@ -19,6 +20,9 @@ type Decisions struct {
 	// ApprovalTTL is how long a parked payment waits for its user (default
 	// 10 minutes). Keep it shorter than the budget hold.
 	ApprovalTTL time.Duration
+	// StepUpAbove: approving a parked payment above this needs the user's
+	// PIN (0: never).
+	StepUpAbove domain.Money
 }
 
 var _ pipeline.Recorder = Decisions{}
@@ -63,10 +67,25 @@ func (s Decisions) Record(ctx context.Context, rec intents.Record, d domain.Deci
 		if ttl <= 0 {
 			ttl = 10 * time.Minute
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (intent_id, user_id, expires_at, created_at)
-			SELECT $1, user_id, $2, $3 FROM mandates WHERE id = $4 AND version = $5`,
-			rec.ID, d.DecidedAt.Add(ttl), d.DecidedAt, rec.MandateID, rec.MandateVersion); err != nil {
+		stepUp := s.StepUpAbove > 0 && rec.Amount > s.StepUpAbove
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (intent_id, user_id, expires_at, created_at, step_up)
+			SELECT $1, user_id, $2, $3, $6 FROM mandates WHERE id = $4 AND version = $5`,
+			rec.ID, d.DecidedAt.Add(ttl), d.DecidedAt, rec.MandateID, rec.MandateVersion, stepUp); err != nil {
 			return intents.Record{}, domain.Decision{}, false, err
+		}
+	}
+	if slices.Contains(d.Reasons, domain.ReasonApprovalFatigue) {
+		// Too many approval requests: suspend the agent with the decision.
+		res, err := tx.ExecContext(ctx, `UPDATE agents SET status = 'suspended' WHERE id = $1 AND status = 'active'`, rec.AgentID)
+		if err != nil {
+			return intents.Record{}, domain.Decision{}, false, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			if err := outbox.Enqueue(ctx, tx, "piegen.agent.suspended", map[string]any{
+				"agent_id": rec.AgentID, "reason": domain.ReasonApprovalFatigue, "intent_id": rec.ID,
+			}); err != nil {
+				return intents.Record{}, domain.Decision{}, false, err
+			}
 		}
 	}
 	if d.Verdict == domain.VerdictDeny {

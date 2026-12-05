@@ -21,7 +21,7 @@ var _ approvals.Store = Approvals{}
 
 const approvalView = `SELECT a.intent_id, a.user_id, p.agent_id, p.mandate_id, p.payee_vpa, p.purpose, p.amount_paise,
 		COALESCE(d.risk_score, 0), COALESCE(array_to_json(d.reasons)::text, '[]'),
-		a.status, a.created_at, a.expires_at, a.decided_at, COALESCE(a.decided_via, '')
+		a.status, a.step_up, a.created_at, a.expires_at, a.decided_at, COALESCE(a.decided_via, '')
 	FROM approvals a
 	JOIN payment_intents p ON p.id = a.intent_id
 	LEFT JOIN decisions d ON d.intent_id = a.intent_id`
@@ -32,7 +32,7 @@ func scanApproval(row interface{ Scan(...any) error }) (approvals.View, error) {
 	var reasons string
 	var decided sql.NullTime
 	err := row.Scan(&v.IntentID, &v.UserID, &v.AgentID, &v.MandateID, &v.PayeeVPA, &v.Purpose, &amount, &v.RiskScore, &reasons,
-		&v.Status, &v.CreatedAt, &v.ExpiresAt, &decided, &v.DecidedVia)
+		&v.Status, &v.StepUp, &v.CreatedAt, &v.ExpiresAt, &decided, &v.DecidedVia)
 	if errors.Is(err, sql.ErrNoRows) {
 		return approvals.View{}, approvals.ErrNotFound
 	}

@@ -15,6 +15,8 @@
 //	PIEGEN_VAPID_PRIVATE_KEY  web push key (piegen-keygen -vapid); without it a throwaway key is used
 //	                      and paired browsers stop getting pushes after a restart
 //	PIEGEN_VAPID_SUBJECT  contact the push services can reach (default https://github.com/shivemn/piegen)
+//	PIEGEN_STEP_UP_ABOVE  approving a payment above this many rupees needs the user's PIN (default 5000; 0 never)
+//	PIEGEN_APPROVALS_PER_HOUR  approval requests one agent may make in an hour before it is suspended (default 5)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
 //	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
@@ -31,6 +33,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -42,6 +45,8 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/approvals"
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/budget"
+	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/fatigue"
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/migrate"
@@ -54,6 +59,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/reconcile"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 	"github.com/shivemn/piegen/gateway/internal/server"
+	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
 	"github.com/shivemn/piegen/gateway/internal/web"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
@@ -111,6 +117,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("policy loaded", "version", engine.Version())
 
 		budgets := budget.New(rdb, budget.Config{})
+		stepUpAbove, err := domain.ParseINR(envOr("PIEGEN_STEP_UP_ABOVE", "5000"))
+		if err != nil || stepUpAbove < 0 {
+			return fmt.Errorf("PIEGEN_STEP_UP_ABOVE: want rupees, got %q", os.Getenv("PIEGEN_STEP_UP_ABOVE"))
+		}
+		perHour, err := strconv.Atoi(envOr("PIEGEN_APPROVALS_PER_HOUR", "5"))
+		if err != nil || perHour < 1 {
+			return fmt.Errorf("PIEGEN_APPROVALS_PER_HOUR: want a whole number of at least 1, got %q", os.Getenv("PIEGEN_APPROVALS_PER_HOUR"))
+		}
+		guard := fatigue.Guard{Client: rdb, Limit: perHour}
 		approvalTTL, err := time.ParseDuration(envOr("PIEGEN_APPROVAL_TTL", "10m"))
 		if err != nil || approvalTTL < time.Minute || approvalTTL >= budgets.HoldTTL() {
 			return fmt.Errorf("PIEGEN_APPROVAL_TTL: want at least 1m and under the budget hold (%s), got %q",
@@ -126,7 +141,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("risk scoring", "scorer", desc)
 		decider := &pipeline.Pipeline{
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
-			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn, ApprovalTTL: approvalTTL}, Log: log,
+			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn, ApprovalTTL: approvalTTL, StepUpAbove: stepUpAbove},
+			Fatigue: guard, Log: log,
 		}
 		deps := api.Deps{
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
@@ -139,14 +155,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if deps.Receipts, err = receiptSigner(log); err != nil {
 			return err
 		}
-		deps.Approvals = &approvals.Service{Store: store.Approvals{DB: conn}, Budget: budgets, Log: log}
+		deps.PINs = &stepup.Service{Store: store.Users{DB: conn}}
+		deps.Approvals = &approvals.Service{Store: store.Approvals{DB: conn}, Budget: budgets, PINs: deps.PINs, Log: log}
+		deps.Agents = agentAdmin{Agents: store.Agents{DB: conn}, guard: guard}
 		vapid, err := vapidKey(log)
 		if err != nil {
 			return err
 		}
 		deps.PushKey = vapid.PublicKey()
 		deps.Push = &push.Service{
-			Store: store.Push{DB: conn}, Approvals: deps.Approvals, Log: log,
+			Store: store.Push{DB: conn}, Approvals: deps.Approvals, Owners: store.Agents{DB: conn}, Log: log,
 			Sender:    &webpush.Sender{VAPID: vapid, Subject: envOr("PIEGEN_VAPID_SUBJECT", "https://github.com/shivemn/piegen")},
 			PublicURL: envOr("PIEGEN_PUBLIC_URL", "http://localhost:8080"),
 		}
@@ -183,6 +201,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 
 	return server.Run(ctx, addr, server.Routes(apiHandler, web.Handler()), 10*time.Second, log)
+}
+
+// agentAdmin reinstates agents and clears their approval count.
+type agentAdmin struct {
+	store.Agents
+	guard fatigue.Guard
+}
+
+func (a agentAdmin) ResetFatigue(ctx context.Context, agentID string) error {
+	return a.guard.Reset(ctx, agentID)
 }
 
 // vapidKey loads PIEGEN_VAPID_PRIVATE_KEY, or makes a throwaway key for local runs.

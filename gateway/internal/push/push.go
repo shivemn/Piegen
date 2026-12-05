@@ -16,10 +16,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/shivemn/piegen/gateway/internal/approvals"
+	"github.com/shivemn/piegen/gateway/internal/domain"
+	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
 
@@ -52,9 +55,13 @@ type Service struct {
 	Approvals *approvals.Service
 	Sender    Sender
 	PublicURL string // where browsers reach the gateway, e.g. https://piegen.example
-	PairTTL   time.Duration
-	Now       func() time.Time
-	Log       *slog.Logger
+	// Owners finds an agent's user, to alert them when it is suspended.
+	Owners interface {
+		Owner(ctx context.Context, agentID string) (string, error)
+	}
+	PairTTL time.Duration
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 // Pair makes a one-time link that subscribes a browser for userID.
@@ -91,8 +98,10 @@ func (s *Service) Subscribe(ctx context.Context, code string, sub webpush.Subscr
 	return err
 }
 
-// Message is what the service worker receives.
+// Message is what the service worker receives: an approval request, or an
+// alert (no buttons, nothing to decide).
 type Message struct {
+	Kind     string   `json:"kind"` // "approval" or "alert"
 	Title    string   `json:"title"`
 	Body     string   `json:"body"`
 	IntentID string   `json:"intent_id"`
@@ -100,6 +109,7 @@ type Message struct {
 	Token    string   `json:"token"`
 	Expires  string   `json:"expires_at"`
 	Reasons  []string `json:"reasons"`
+	StepUp   bool     `json:"step_up"` // approving needs the PIN, so only the page can approve
 }
 
 // Notify sends an approval request to every browser the approval's user
@@ -114,10 +124,6 @@ func (s *Service) Notify(ctx context.Context, intentID string) (int, error) {
 	if v.Status != "pending" || !v.ExpiresAt.After(s.now()) {
 		return 0, nil
 	}
-	subs, err := s.Store.Subscriptions(ctx, v.UserID)
-	if err != nil {
-		return 0, err
-	}
 	reasons := make([]string, 0, 3)
 	for i, r := range v.Reasons {
 		if i == 3 {
@@ -125,13 +131,13 @@ func (s *Service) Notify(ctx context.Context, intentID string) (int, error) {
 		}
 		reasons = append(reasons, string(r))
 	}
-	sent := 0
-	for _, sub := range subs {
+	payload := func() ([]byte, error) {
 		token, err := s.Approvals.NewToken(ctx, v)
 		if err != nil {
-			return sent, err
+			return nil, err
 		}
-		msg, _ := json.Marshal(Message{
+		return json.Marshal(Message{
+			Kind:     "approval",
 			Title:    fmt.Sprintf("Approve %s to %s?", v.Amount, v.PayeeVPA),
 			Body:     fmt.Sprintf("Agent %s · risk %d · expires %s", v.AgentID, v.RiskScore, v.ExpiresAt.In(ist).Format("15:04")),
 			IntentID: v.IntentID,
@@ -139,8 +145,58 @@ func (s *Service) Notify(ctx context.Context, intentID string) (int, error) {
 			Token:    token,
 			Expires:  v.ExpiresAt.UTC().Format(time.RFC3339),
 			Reasons:  reasons,
+			StepUp:   v.StepUp,
 		})
-		ttl := v.ExpiresAt.Sub(s.now())
+	}
+	return s.broadcast(ctx, v.UserID, payload, v.ExpiresAt.Sub(s.now()), intentID)
+}
+
+// AfterDecision tells the user what a fresh decision needs from them: an
+// approval request for a parked payment, or an alert when the fatigue guard
+// suspended the agent.
+func (s *Service) AfterDecision(ctx context.Context, rec intents.Record, d domain.Decision) error {
+	switch {
+	case rec.State == domain.StatePendingApproval:
+		_, err := s.Notify(ctx, rec.ID)
+		return err
+	case slices.Contains(d.Reasons, domain.ReasonApprovalFatigue):
+		_, err := s.AlertSuspended(ctx, rec.AgentID)
+		return err
+	}
+	return nil
+}
+
+// AlertSuspended tells an agent's user, on every paired browser, that the
+// agent was suspended for asking for approval too often.
+func (s *Service) AlertSuspended(ctx context.Context, agentID string) (int, error) {
+	if s.Owners == nil {
+		return 0, nil
+	}
+	userID, err := s.Owners.Owner(ctx, agentID)
+	if err != nil {
+		return 0, err
+	}
+	msg, _ := json.Marshal(Message{
+		Kind:  "alert",
+		Title: fmt.Sprintf("Agent %s suspended", agentID),
+		Body:  "It asked you to approve payments too many times in an hour, so Piegen stopped it. Nothing it asks will be paid until you reinstate it.",
+	})
+	return s.broadcast(ctx, userID, func() ([]byte, error) { return msg, nil }, time.Hour, agentID)
+}
+
+// broadcast sends one message per paired browser; payload is called per
+// browser so each can carry its own token.
+func (s *Service) broadcast(ctx context.Context, userID string, payload func() ([]byte, error), ttl time.Duration, ref string) (int, error) {
+	subs, err := s.Store.Subscriptions(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	for _, sub := range subs {
+		msg, err := payload()
+		if err != nil {
+			return sent, err
+		}
 		switch err := s.Sender.Send(ctx, sub.Subscription, msg, ttl); {
 		case err == nil:
 			sent++
@@ -149,7 +205,7 @@ func (s *Service) Notify(ctx context.Context, intentID string) (int, error) {
 			s.log().Info("push subscription gone; removing it", "subscription", sub.ID)
 			_ = s.Store.Delete(ctx, sub.ID)
 		default:
-			s.log().Warn("push failed", "subscription", sub.ID, "intent", intentID, "err", err)
+			s.log().Warn("push failed", "subscription", sub.ID, "about", ref, "err", err)
 		}
 	}
 	return sent, nil

@@ -33,6 +33,9 @@ var (
 	ErrTokenUnknown = errors.New("approvals: no such link")
 	ErrTokenUsed    = errors.New("approvals: link already used")
 	ErrTokenExpired = errors.New("approvals: link expired")
+
+	// ErrStepUpRequired means this approval needs the user's PIN.
+	ErrStepUpRequired = errors.New("approvals: PIN required")
 )
 
 // View is one approval as the user sees it.
@@ -47,6 +50,7 @@ type View struct {
 	RiskScore  int
 	Reasons    []domain.Reason
 	Status     string
+	StepUp     bool // approving needs the user's PIN
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	DecidedAt  *time.Time
@@ -84,17 +88,31 @@ type Releaser interface {
 	Release(ctx context.Context, mandateID, intentID string) (budget.Outcome, domain.Money, error)
 }
 
+// PINs verifies a user's step-up PIN (stepup.Service).
+type PINs interface {
+	Verify(ctx context.Context, userID, pin string) error
+}
+
 // Service decides approvals and carries out the result.
 type Service struct {
 	Store    Store
+	PINs     PINs      // nil: step-up approvals cannot be approved at all (fail closed)
 	Payments Submitter // nil: approved payments wait for the reconciler
 	Budget   Releaser
 	Now      func() time.Time
 	Log      *slog.Logger
 }
 
-// Approve lets the payment go ahead and sends it to the rail.
-func (s *Service) Approve(ctx context.Context, userID, intentID, via string) (intents.Record, error) {
+// Approve lets the payment go ahead and sends it to the rail. pin is
+// needed only for step-up approvals.
+func (s *Service) Approve(ctx context.Context, userID, intentID, via, pin string) (intents.Record, error) {
+	v, err := s.Store.Get(ctx, userID, intentID)
+	if err != nil {
+		return intents.Record{}, err
+	}
+	if err := s.stepUp(ctx, v, pin); err != nil {
+		return intents.Record{}, err
+	}
 	return s.approved(ctx, intentID)(s.Store.Decide(ctx, userID, intentID, true, via, s.now()))
 }
 
@@ -104,8 +122,28 @@ func (s *Service) Deny(ctx context.Context, userID, intentID, via string) (inten
 }
 
 // ApproveWithToken approves through a one-time link from a notification.
-func (s *Service) ApproveWithToken(ctx context.Context, intentID, token string) (intents.Record, error) {
+// The PIN is checked before the link is used, so a mistyped PIN never costs
+// the user their link.
+func (s *Service) ApproveWithToken(ctx context.Context, intentID, token, pin string) (intents.Record, error) {
+	v, err := s.Store.ViewByToken(ctx, intentID, HashToken(token), s.now())
+	if err != nil {
+		return intents.Record{}, err
+	}
+	if err := s.stepUp(ctx, v, pin); err != nil {
+		return intents.Record{}, err
+	}
 	return s.approved(ctx, intentID)(s.Store.DecideWithToken(ctx, intentID, HashToken(token), true, s.now()))
+}
+
+// stepUp checks the PIN when the approval needs it.
+func (s *Service) stepUp(ctx context.Context, v View, pin string) error {
+	if !v.StepUp {
+		return nil
+	}
+	if pin == "" || s.PINs == nil {
+		return ErrStepUpRequired
+	}
+	return s.PINs.Verify(ctx, v.UserID, pin)
 }
 
 // DenyWithToken denies through a one-time link from a notification.

@@ -19,6 +19,9 @@
     <p class="muted">Why it needs you:</p>
     <ul id="reasons"></ul>
     <p class="muted" id="expiry"></p>
+    <label id="pin-row" class="pin" hidden>Your PIN, for payments this large
+      <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]*" minlength="4" maxlength="8">
+    </label>
     <div class="buttons" id="buttons">
       <button class="approve" id="approve">Approve</button>
       <button class="deny" id="deny">Deny</button>

@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/push"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
+	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
@@ -36,6 +39,8 @@ type Deps struct {
 	// by its own HMAC signature, not by request signing.
 	RailWebhook http.Handler
 	Approvals   *approvals.Service // optional: the user's approval inbox
+	PINs        *stepup.Service    // optional: lets users set the step-up PIN
+	Agents      AgentAdmin         // optional: lets users reinstate a suspended agent
 	Push        *push.Service      // optional: approval requests by web push
 	PushKey     []byte             // the VAPID public key browsers subscribe with
 	Receipts    *receipt.Signer    // optional: signs receipts
@@ -47,6 +52,12 @@ type Deps struct {
 type Ledger interface {
 	Rows(ctx context.Context, intentID string) ([]domain.LedgerEntry, error)
 	Verify(ctx context.Context) (store.LedgerStatus, error)
+}
+
+// AgentAdmin reinstates suspended agents and clears their approval count.
+type AgentAdmin interface {
+	Reinstate(ctx context.Context, userID, agentID string) (bool, error)
+	ResetFatigue(ctx context.Context, agentID string) error
 }
 
 // Submitter sends authorised payments to the rail.
@@ -72,8 +83,10 @@ type Decider interface {
 //	GET  /v1/intents/{id}/receipt     agent a signed receipt for the payment
 //	GET  /v1/approvals                user  payments waiting for this user
 //	GET  /v1/approvals/{id}           user  one approval, with the decision's reasons
-//	POST /v1/approvals/{id}/approve   user  let it go ahead (sent to the rail)
+//	POST /v1/approvals/{id}/approve   user  let it go ahead (sent to the rail); {"pin"} for step-up
 //	POST /v1/approvals/{id}/deny      user  refuse it (hold released)
+//	POST /v1/users/me/pin             user  set the step-up PIN ({"pin"}, plus {"current_pin"} to change it)
+//	POST /v1/agents/{id}/reinstate    user  make a suspended agent active again
 //	POST /v1/push/pairings            user  a one-time link that subscribes a browser to approval requests
 //	GET  /v1/push/key                 open  the VAPID public key for PushManager.subscribe
 //	POST /v1/push/subscriptions       code  save a browser's subscription (pairing code in the body)
@@ -125,15 +138,15 @@ func Handler(d Deps) http.Handler {
 			rec = res.Record
 			out = intentToJSON(rec)
 			out.Decision = decisionToJSON(res.Decision)
-			if res.Fresh && rec.State == domain.StatePendingApproval && d.Push != nil {
-				// Ask the user without making the agent wait for push services.
-				go func(id string) {
+			if res.Fresh && d.Push != nil {
+				// Ask or alert the user without making the agent wait for push services.
+				go func(rec intents.Record, dec domain.Decision) {
 					ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
 					defer cancel()
-					if _, err := d.Push.Notify(ctx, id); err != nil {
-						d.log().Warn("approval push failed", "intent", id, "err", err)
+					if err := d.Push.AfterDecision(ctx, rec, dec); err != nil {
+						d.log().Warn("push after decision failed", "intent", rec.ID, "err", err)
 					}
-				}(rec.ID)
+				}(rec, res.Decision)
 			}
 		}
 		if d.Payments != nil && rec.State == domain.StateAuthorised {
@@ -237,11 +250,13 @@ func Handler(d Deps) http.Handler {
 		decide := func(approve bool) http.Handler {
 			return user(func(w http.ResponseWriter, r *http.Request) {
 				p, _ := auth.FromContext(r.Context())
-				act := d.Approvals.Deny
+				var rec intents.Record
+				var err error
 				if approve {
-					act = d.Approvals.Approve
+					rec, err = d.Approvals.Approve(r.Context(), p.ID, r.PathValue("id"), approvals.ViaInbox, pinFrom(r))
+				} else {
+					rec, err = d.Approvals.Deny(r.Context(), p.ID, r.PathValue("id"), approvals.ViaInbox)
 				}
-				rec, err := act(r.Context(), p.ID, r.PathValue("id"), approvals.ViaInbox)
 				if err != nil {
 					writeErr(w, err)
 					return
@@ -265,11 +280,13 @@ func Handler(d Deps) http.Handler {
 		})
 		link := func(approve bool) http.HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) {
-				act := d.Approvals.DenyWithToken
+				var rec intents.Record
+				var err error
 				if approve {
-					act = d.Approvals.ApproveWithToken
+					rec, err = d.Approvals.ApproveWithToken(r.Context(), r.PathValue("id"), token(r), pinFrom(r))
+				} else {
+					rec, err = d.Approvals.DenyWithToken(r.Context(), r.PathValue("id"), token(r))
 				}
-				rec, err := act(r.Context(), r.PathValue("id"), token(r))
 				if err != nil {
 					writeErr(w, err)
 					return
@@ -279,6 +296,43 @@ func Handler(d Deps) http.Handler {
 		}
 		mux.HandleFunc("POST /v1/approval-links/{id}/approve", link(true))
 		mux.HandleFunc("POST /v1/approval-links/{id}/deny", link(false))
+	}
+	if d.Agents != nil {
+		mux.Handle("POST /v1/agents/{id}/reinstate", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			id := r.PathValue("id")
+			ok, err := d.Agents.Reinstate(r.Context(), p.ID, id)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			if !ok {
+				writeJSON(w, http.StatusConflict, errBody("not_suspended", "no suspended agent of yours with that id"))
+				return
+			}
+			if err := d.Agents.ResetFatigue(r.Context(), id); err != nil {
+				d.log().Warn("fatigue count not reset", "agent", id, "err", err)
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"agent_id": id, "status": "active"})
+		}))
+	}
+	if d.PINs != nil {
+		mux.Handle("POST /v1/users/me/pin", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			var body struct {
+				PIN     string `json:"pin"`
+				Current string `json:"current_pin"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil {
+				writeJSON(w, http.StatusBadRequest, errBody("bad_request", `send {"pin": "...", "current_pin": "..."}`))
+				return
+			}
+			if err := d.PINs.Set(r.Context(), p.ID, body.PIN, body.Current); err != nil {
+				writeErr(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
 	}
 	if d.Push != nil {
 		mux.Handle("POST /v1/push/pairings", user(func(w http.ResponseWriter, r *http.Request) {
@@ -501,6 +555,7 @@ type ApprovalJSON struct {
 	RiskScore   int        `json:"risk_score"`
 	Reasons     []string   `json:"reasons"`
 	Status      string     `json:"status"`
+	StepUp      bool       `json:"step_up"`
 	CreatedAt   time.Time  `json:"created_at"`
 	ExpiresAt   time.Time  `json:"expires_at"`
 	DecidedAt   *time.Time `json:"decided_at,omitempty"`
@@ -514,7 +569,7 @@ func approvalToJSON(v approvals.View) ApprovalJSON {
 	}
 	return ApprovalJSON{IntentID: v.IntentID, AgentID: v.AgentID, MandateID: v.MandateID, PayeeVPA: v.PayeeVPA,
 		Purpose: v.Purpose, AmountPaise: int64(v.Amount), Amount: v.Amount.String(), RiskScore: v.RiskScore,
-		Reasons: rs, Status: v.Status, CreatedAt: v.CreatedAt, ExpiresAt: v.ExpiresAt, DecidedAt: v.DecidedAt,
+		Reasons: rs, Status: v.Status, StepUp: v.StepUp, CreatedAt: v.CreatedAt, ExpiresAt: v.ExpiresAt, DecidedAt: v.DecidedAt,
 		DecidedVia: v.DecidedVia}
 }
 
@@ -556,6 +611,8 @@ func intentToJSON(r intents.Record) IntentJSON {
 
 // writeErr maps service errors to HTTP answers with stable codes.
 func writeErr(w http.ResponseWriter, err error) {
+	var wrongPIN *stepup.WrongError
+	var lockedPIN *stepup.LockedError
 	switch {
 	case errors.Is(err, domain.ErrInvalidIntent):
 		writeJSON(w, http.StatusUnprocessableEntity, errBody("invalid_intent", err.Error()))
@@ -585,6 +642,18 @@ func writeErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, errBody("link_used", "this link was already used"))
 	case errors.Is(err, approvals.ErrTokenExpired):
 		writeJSON(w, http.StatusGone, errBody("link_expired", "this link expired; the payment did not go ahead"))
+	case errors.Is(err, approvals.ErrStepUpRequired):
+		writeJSON(w, http.StatusForbidden, errBody("step_up_required", "this payment needs your PIN"))
+	case errors.Is(err, stepup.ErrNotSet):
+		writeJSON(w, http.StatusForbidden, errBody("pin_not_set", "set a PIN before approving payments this large"))
+	case errors.Is(err, stepup.ErrFormat):
+		writeJSON(w, http.StatusBadRequest, errBody("pin_format", "a PIN is 4 to 8 digits"))
+	case errors.As(err, &wrongPIN):
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "pin_wrong", "message": "wrong PIN", "tries_left": wrongPIN.Left})
+	case errors.As(err, &lockedPIN):
+		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(lockedPIN.Until).Seconds())+1))
+		writeJSON(w, http.StatusLocked, map[string]any{"error": "pin_locked", "message": "too many wrong PINs; try again later",
+			"locked_until": lockedPIN.Until.UTC()})
 	case errors.Is(err, approvals.ErrExpired):
 		writeJSON(w, http.StatusGone, errBody("approval_expired", "this approval expired; the payment did not go ahead"))
 	case errors.Is(err, mandates.ErrNotActive):
@@ -609,4 +678,13 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// pinFrom reads an optional {"pin": "..."} body.
+func pinFrom(r *http.Request) string {
+	var body struct {
+		PIN string `json:"pin"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body)
+	return body.PIN
 }

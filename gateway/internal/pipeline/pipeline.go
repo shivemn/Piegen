@@ -80,8 +80,14 @@ type Pipeline struct {
 	Risk       risk.Scorer
 	Thresholds risk.Thresholds
 	Recorder   Recorder
-	Now        func() time.Time
-	Log        *slog.Logger
+	// Fatigue, if set, limits how often one agent may ask for approval
+	// (fatigue.Guard). Over the limit, the payment is denied and the
+	// recorder suspends the agent.
+	Fatigue interface {
+		Allow(ctx context.Context, agentID, intentID string, now time.Time) (bool, error)
+	}
+	Now func() time.Time
+	Log *slog.Logger
 }
 
 // Decide runs the checks for a payment that is still "received", or returns
@@ -164,6 +170,19 @@ func (p *Pipeline) Decide(ctx context.Context, rec intents.Record) (Result, erro
 		d.Verdict = domain.Strictest(d.Verdict, v)
 		if r != "" {
 			d.Reasons = append(d.Reasons, r)
+		}
+	}
+
+	// 4. Approval fatigue: an agent that keeps asking for approval is
+	// stopped rather than allowed to wear its user down.
+	if d.Verdict == domain.VerdictRequireApproval && p.Fatigue != nil {
+		ok, err := p.Fatigue.Allow(ctx, rec.AgentID, rec.ID, start)
+		if err != nil {
+			return Result{}, fmt.Errorf("pipeline: %w", err)
+		}
+		if !ok {
+			d.Verdict = domain.VerdictDeny
+			d.Reasons = append(d.Reasons, domain.ReasonApprovalFatigue)
 		}
 	}
 

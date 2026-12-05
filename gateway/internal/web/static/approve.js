@@ -16,10 +16,11 @@ function show(text) {
   $("result").hidden = false;
 }
 
-async function call(method, suffix = "") {
+async function call(method, suffix = "", body) {
   const r = await fetch(`/v1/approval-links/${encodeURIComponent(intentID)}${suffix}`, {
     method,
-    headers: { "Piegen-Approval-Token": token },
+    headers: { "Piegen-Approval-Token": token, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
   });
   return { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) };
 }
@@ -31,14 +32,29 @@ function explain(res) {
     link_unknown: "This link is not valid.",
     approval_expired: "This request expired, so the payment did not go ahead.",
     already_decided: "This payment was already decided.",
+    step_up_required: "Enter your PIN to approve a payment this large.",
+    pin_not_set: "Set a PIN first: payments this large need one.",
+    pin_wrong: `Wrong PIN. ${res.body.tries_left} ${res.body.tries_left === 1 ? "try" : "tries"} left before it locks.`,
+    pin_locked: `Too many wrong PINs. Try again after ${new Date(res.body.locked_until).toLocaleTimeString()}.`,
   };
   return why[res.body.error] || res.body.message || `Something went wrong (HTTP ${res.status}).`;
 }
 
+let stepUp = false;
+
 async function decide(action) {
+  const pin = $("pin").value;
+  if (action === "approve" && stepUp && !/^[0-9]{4,8}$/.test(pin)) {
+    return show("Enter your PIN (4 to 8 digits) to approve.");
+  }
   $("approve").disabled = $("deny").disabled = true;
-  const res = await call("POST", `/${action}`);
-  $("buttons").hidden = true;
+  const res = await call("POST", `/${action}`, action === "approve" && stepUp ? { pin } : undefined);
+  if (!res.ok && ["pin_wrong", "step_up_required"].includes(res.body.error)) {
+    $("pin").value = ""; // let them try again: a wrong PIN does not use up the link
+    $("approve").disabled = $("deny").disabled = false;
+    return show(explain(res));
+  }
+  $("buttons").hidden = $("pin-row").hidden = true;
   if (!res.ok) return show(explain(res));
   show(action === "approve" ? `Approved. The payment is ${res.body.state.replace("_", " ")}.` : "Denied. No money moved.");
 }
@@ -67,6 +83,8 @@ async function load() {
   };
   tick();
   setInterval(tick, 1000);
+  stepUp = a.step_up;
+  $("pin-row").hidden = !stepUp;
   $("details").hidden = false;
 }
 

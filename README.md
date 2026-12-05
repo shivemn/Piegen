@@ -6,7 +6,7 @@ Piegen is a gateway that sits between AI agents and UPI payments. Before an agen
 
 It runs on a simulated UPI rail (with Razorpay test mode planned as a second rail), so it is free to run and safe to demo.
 
-> **Status:** Phases 0 to D are done: domain model, append-only ledger and outbox; a UPI simulator; signed requests ([spec](docs/request-signing.md)) and mandates; the decision pipeline (embedded OPA policy, Redis budgets, risk score) and rail client, so a payment goes from request to settled on the simulator; a reconciler for anything left open; signed receipts anyone can check offline; and a LightGBM risk model ([results](ml/README.md)) evaluated in pure Go, with scorers chosen by config. In phase E, payments that need a person wait in an approval queue and reach the user's phone by web push, with one-time approval links. See the [build plan](docs/design.md#build-plan).
+> **Status:** Phases 0 to D are done: domain model, append-only ledger and outbox; a UPI simulator; signed requests ([spec](docs/request-signing.md)) and mandates; the decision pipeline (embedded OPA policy, Redis budgets, risk score) and rail client, so a payment goes from request to settled on the simulator; a reconciler for anything left open; signed receipts anyone can check offline; and a LightGBM risk model ([results](ml/README.md)) evaluated in pure Go, with scorers chosen by config. In phase E, payments that need a person wait in an approval queue and reach the user's phone by web push, with one-time approval links; large ones also need the user's PIN, and an agent that asks for approval too often is suspended. See the [build plan](docs/design.md#build-plan).
 
 ## Why
 
@@ -62,7 +62,7 @@ Payments over the mandate's approval threshold, or that look unusual, wait for y
 POST /v1/push/pairings          ->  {"url": "http://localhost:8080/push/pair#code=..."}
 ```
 
-Open the link on the device and tap "Turn on notifications". Each notification carries a one-time link to an approval page with the reasons; it works once, and not after the approval expires. Without notifications, `GET /v1/approvals` is the inbox. Web push needs HTTPS except on `localhost`, so to try it on a phone, expose the gateway through an HTTPS tunnel and set `PIEGEN_PUBLIC_URL` to that address. On iPhone, add the page to the Home Screen first.
+Open the link on the device and tap "Turn on notifications". Payments over ₹5,000 (`PIEGEN_STEP_UP_ABOVE`) also need your PIN, set once with `POST /v1/users/me/pin`. If an agent asks for approval more than 5 times in an hour (`PIEGEN_APPROVALS_PER_HOUR`), it is suspended and you get an alert; `POST /v1/agents/{id}/reinstate` brings it back. Each notification carries a one-time link to an approval page with the reasons; it works once, and not after the approval expires. Without notifications, `GET /v1/approvals` is the inbox. Web push needs HTTPS except on `localhost`, so to try it on a phone, expose the gateway through an HTTPS tunnel and set `PIEGEN_PUBLIC_URL` to that address. On iPhone, add the page to the Home Screen first.
 
 ### Check a receipt
 
@@ -123,7 +123,7 @@ docs/           design, ADRs, diagrams
 | B | UPI simulator | 8-12 | done |
 | C | Gateway core | 13-22 | done |
 | D | Risk scoring | 23-27 | done |
-| E | Approvals and undo | 28-32 | 28-29 done |
+| E | Approvals and undo | 28-32 | 28-30 done |
 | F | MCP server, demo agent, red team | 33-38 | |
 | G | Dashboard | 39-43 | |
 | H | Proving it: tracing, load, security | 44-47 | |

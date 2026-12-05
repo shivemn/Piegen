@@ -54,6 +54,7 @@ const (
 	ReasonRiskHigh           Reason = "risk_high"
 	ReasonRiskElevated       Reason = "risk_elevated"
 	ReasonRiskUnavailable    Reason = "risk_unavailable" // the scorer failed; a human decides
+	ReasonApprovalFatigue    Reason = "approval_fatigue" // too many approval requests this hour; the agent is suspended
 	ReasonIrreversible       Reason = "irreversible_action"
 )
 

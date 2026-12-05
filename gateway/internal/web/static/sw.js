@@ -10,6 +10,10 @@ self.addEventListener("push", (e) => {
   } catch {
     return;
   }
+  if (m.kind === "alert") {
+    e.waitUntil(self.registration.showNotification(m.title, { body: m.body, tag: `alert-${m.title}`, data: m }));
+    return;
+  }
   const reasons = (m.reasons || []).map((r) => r.replaceAll("_", " ")).join(", ");
   e.waitUntil(
     self.registration.showNotification(m.title, {
@@ -17,10 +21,13 @@ self.addEventListener("push", (e) => {
       tag: `approval-${m.intent_id}`,
       requireInteraction: true,
       data: m,
-      actions: [
-        { action: "approve", title: "Approve" },
-        { action: "deny", title: "Deny" },
-      ],
+      // A step-up payment needs the PIN, which only the page can ask for.
+      actions: m.step_up
+        ? [{ action: "deny", title: "Deny" }]
+        : [
+            { action: "approve", title: "Approve" },
+            { action: "deny", title: "Deny" },
+          ],
     }),
   );
 });
@@ -28,8 +35,9 @@ self.addEventListener("push", (e) => {
 self.addEventListener("notificationclick", (e) => {
   const m = e.notification.data;
   e.notification.close();
-  if (e.action !== "approve" && e.action !== "deny") {
-    e.waitUntil(self.clients.openWindow(m.url)); // tapped the notification itself
+  if (!m || m.kind === "alert") return;
+  if ((e.action !== "approve" && e.action !== "deny") || (e.action === "approve" && m.step_up)) {
+    e.waitUntil(self.clients.openWindow(m.url)); // tapped the notification itself, or needs the PIN
     return;
   }
   e.waitUntil(
