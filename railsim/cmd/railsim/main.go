@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shivemn/piegen/railsim/internal/shops"
 	"github.com/shivemn/piegen/railsim/internal/sim"
 )
 
@@ -54,7 +55,10 @@ func main() {
 	s := sim.New(sim.Options{SettleDelay: delay, Notifier: notifier, AdminToken: adminToken})
 	s.Seed()
 
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	mux := http.NewServeMux()
+	mux.Handle("/shops/", shops.Handler()) // the demo merchants' sites
+	mux.Handle("/", s.Handler())
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

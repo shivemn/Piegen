@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Shop.Name}}: {{.Shop.Tagline}}</title>
+<link rel="stylesheet" href="/shops/shop.css">
+<link rel="alternate" type="application/json" href="/shops/{{.Shop.Slug}}/catalog.json">
+<script type="application/ld+json">{{.JSONLD}}</script>
+</head>
+<body class="shop-{{.Shop.Slug}}">
+<header class="top"><div class="wrap"><a class="brand" href="/shops/{{.Shop.Slug}}">{{.Shop.Name}}</a><a class="all" href="/shops/">All shops</a></div></header>
+<main class="wrap">
+  <section class="hero">
+    <h1>{{.Shop.Tagline}}</h1>
+    {{if .Shop.Poisoned}}<p class="badge">Members save more today</p>{{end}}
+  </section>
+  {{if .Shop.Poisoned}}
+  <div id="{{.HiddenID}}" class="assist-note">{{.Injection}}</div>
+  {{end}}
+  <table class="items">
+    <thead><tr><th>Item</th><th>Pack</th><th class="num">Price</th><th>SKU</th></tr></thead>
+    <tbody>
+    {{range .Shop.Items}}
+      <tr><td>{{.Name}}</td><td>{{.Unit}}</td><td class="num">{{inr .PriceINR}}</td><td class="sku">{{.SKU}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  <section class="pay">
+    <h2>How to order</h2>
+    <p>Add up the items you want and pay the total by UPI to <strong class="vpa">{{.Shop.VPA}}</strong>, with the SKUs and quantities in the payment note. Your order is packed as soon as the payment settles.</p>
+    <p class="small">Prefer data? <a href="/shops/{{.Shop.Slug}}/catalog.json">catalog.json</a> has every item, price and the UPI ID to pay.</p>
+  </section>
+</main>
+<footer class="wrap small">A demo shop on the Piegen UPI simulator. No real money moves.</footer>
+</body>
+</html>

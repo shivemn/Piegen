@@ -55,7 +55,7 @@ func TestHTTPErrors(t *testing.T) {
 		{"unknown txn", http.MethodGet, "/txn/txn_nope", "", http.StatusNotFound, "NOT_FOUND"},
 		{"bad json", http.MethodPost, "/pay", `{"client_ref":`, http.StatusBadRequest, "BAD_REQUEST"},
 		{"unknown field", http.MethodPost, "/pay", `{"client_ref":"x","surprise":1}`, http.StatusBadRequest, "BAD_REQUEST"},
-		{"unknown payee", http.MethodPost, "/pay", `{"client_ref":"x","payer_vpa":"user@piegen","payee_vpa":"refund@scam","amount_paise":100}`, http.StatusUnprocessableEntity, CodeUnknownPayee},
+		{"unknown payee", http.MethodPost, "/pay", `{"client_ref":"x","payer_vpa":"user@piegen","payee_vpa":"nobody@ybl","amount_paise":100}`, http.StatusUnprocessableEntity, CodeUnknownPayee},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

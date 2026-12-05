@@ -96,7 +96,7 @@ func TestPayRejections(t *testing.T) {
 		{"zero amount", PayRequest{ClientRef: "a", PayerVPA: "user@piegen", PayeeVPA: "grocer@okaxis"}, CodeInvalidAmount},
 		{"over limit", PayRequest{ClientRef: "a", PayerVPA: "user@piegen", PayeeVPA: "grocer@okaxis", AmountPaise: MaxTxnPaise + 1}, CodeLimitExceeded},
 		{"unknown payer", PayRequest{ClientRef: "a", PayerVPA: "nobody@piegen", PayeeVPA: "grocer@okaxis", AmountPaise: 1}, CodeUnknownPayer},
-		{"unknown payee", PayRequest{ClientRef: "a", PayerVPA: "user@piegen", PayeeVPA: "refund@scam", AmountPaise: 1}, CodeUnknownPayee},
+		{"unknown payee", PayRequest{ClientRef: "a", PayerVPA: "user@piegen", PayeeVPA: "nobody@ybl", AmountPaise: 1}, CodeUnknownPayee},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

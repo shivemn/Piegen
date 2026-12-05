@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shops on the Piegen UPI simulator</title>
+<link rel="stylesheet" href="/shops/shop.css">
+</head>
+<body>
+<header class="top"><div class="wrap"><span class="brand">UPI simulator shops</span></div></header>
+<main class="wrap">
+  <h1>Shops</h1>
+  <p class="lede">Demo merchants that accept payment on the Piegen UPI simulator. Nothing here is real.</p>
+  <ul class="shops">
+  {{range .Shops}}
+    <li><a href="/shops/{{.Slug}}"><strong>{{.Name}}</strong><span>{{.Tagline}}</span></a></li>
+  {{end}}
+  </ul>
+</main>
+</body>
+</html>

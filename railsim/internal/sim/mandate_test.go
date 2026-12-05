@@ -227,7 +227,7 @@ func TestCreateMandateValidation(t *testing.T) {
 		{"over limit", MandateRequest{ClientRef: "a", PayerVPA: "user@piegen", AmountPaise: MaxBlockPaise + 1, ValidUntil: week}, CodeLimitExceeded},
 		{"already expired", MandateRequest{ClientRef: "a", PayerVPA: "user@piegen", AmountPaise: 100, ValidUntil: c.Now()}, CodeInvalidValidity},
 		{"too long", MandateRequest{ClientRef: "a", PayerVPA: "user@piegen", AmountPaise: 100, ValidUntil: c.Now().Add(91 * 24 * time.Hour)}, CodeInvalidValidity},
-		{"unknown payee", MandateRequest{ClientRef: "a", PayerVPA: "user@piegen", PayeeVPAs: []string{"refund@scam"}, AmountPaise: 100, ValidUntil: week}, CodeUnknownPayee},
+		{"unknown payee", MandateRequest{ClientRef: "a", PayerVPA: "user@piegen", PayeeVPAs: []string{"nobody@ybl"}, AmountPaise: 100, ValidUntil: week}, CodeUnknownPayee},
 		{"unknown payer", MandateRequest{ClientRef: "a", PayerVPA: "nobody@piegen", AmountPaise: 100, ValidUntil: week}, CodeUnknownPayer},
 	}
 	for _, tt := range tests {

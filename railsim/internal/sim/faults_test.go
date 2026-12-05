@@ -132,7 +132,7 @@ func TestFaultValidationAndClearing(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := s.SetFault("refund@scam", Fault{FailWith: "X_Y"}); !hasCode(err, CodeUnknownPayee) {
+	if err := s.SetFault("nobody@ybl", Fault{FailWith: "X_Y"}); !hasCode(err, CodeUnknownPayee) {
 		t.Errorf("unknown payee: %v", err)
 	}
 

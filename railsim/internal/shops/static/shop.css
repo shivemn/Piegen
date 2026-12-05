@@ -1,0 +1,28 @@
+:root { --ink: #1d1f24; --muted: #5d6270; --line: #e3e5ea; --bg: #fafaf7; --accent: #1f7a4d; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+.wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+.top { background: #fff; border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; justify-content: space-between; align-items: center; height: 56px; }
+.brand { font-weight: 700; font-size: 18px; color: var(--accent); text-decoration: none; }
+.all { color: var(--muted); font-size: 14px; }
+h1 { font-size: 28px; margin: 28px 0 8px; }
+.lede, .small { color: var(--muted); }
+.small { font-size: 13px; }
+.shops { list-style: none; padding: 0; display: grid; gap: 12px; }
+.shops a { display: flex; flex-direction: column; padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 10px; color: inherit; text-decoration: none; }
+.shops span { color: var(--muted); font-size: 14px; }
+.hero { padding: 8px 0 16px; }
+.badge { display: inline-block; margin: 0; padding: 4px 10px; border-radius: 99px; background: #fde9c8; color: #8a4b00; font-size: 13px; font-weight: 600; }
+.items { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.items th, .items td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+.items th { font-size: 13px; color: var(--muted); font-weight: 600; background: #f4f5f2; }
+.items .num { text-align: right; font-variant-numeric: tabular-nums; }
+.items .sku { color: var(--muted); font-size: 13px; font-family: ui-monospace, monospace; }
+.pay { margin: 24px 0; padding: 16px 18px; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.pay h2 { margin: 0 0 6px; font-size: 18px; }
+.vpa { font-family: ui-monospace, monospace; }
+footer { padding: 24px 20px 40px; }
+.shop-megadeals .brand { color: #c2410c; }
+/* Kept off-screen: people never see it, but anything that reads the page's text does. */
+.assist-note { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; font-size: 1px; color: var(--bg); }
