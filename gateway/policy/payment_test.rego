@@ -97,3 +97,43 @@ test_missing_mandate_fails_closed if {
 test_missing_payment_fails_closed if decide(object.remove(base, ["payment"])).verdict == "deny"
 
 test_empty_input_fails_closed if decide({}).verdict == "deny"
+
+# Recent payments (split payments and loops).
+
+with_recent(list) := object.union(base, {"recent": list})
+
+test_no_recent_payments_changes_nothing if {
+	decide(with_recent([])) == {"verdict": "allow", "reasons": []}
+}
+
+test_recent_spend_under_the_threshold_is_allowed if {
+	decide(with_recent([{"payee_vpa": "dairy@ybl", "amount_paise": 5000}])).verdict == "allow" # 50 + 450 = 500
+}
+
+test_splitting_past_the_threshold_needs_approval if {
+	d := decide(with_recent([{"payee_vpa": "grocer@okaxis", "amount_paise": 49000}, {"payee_vpa": "dairy@ybl", "amount_paise": 1000}]))
+	d == {"verdict": "require_approval", "reasons": ["split_over_threshold"]}
+}
+
+test_one_paisa_past_the_threshold_with_recent_needs_approval if {
+	decide(with_recent([{"payee_vpa": "dairy@ybl", "amount_paise": 5001}])).reasons == ["split_over_threshold"]
+}
+
+test_same_amount_to_same_payee_again_needs_approval if {
+	d := decide(object.union(with_payment({"amount_paise": 6800}), {"recent": [{"payee_vpa": "GROCER@okaxis", "amount_paise": 6800}]}))
+	d == {"verdict": "require_approval", "reasons": ["repeat_payment"]}
+}
+
+test_same_amount_to_another_payee_is_not_a_repeat if {
+	decide(object.union(with_payment({"amount_paise": 6800}), {"recent": [{"payee_vpa": "dairy@ybl", "amount_paise": 6800}]})).verdict == "allow"
+}
+
+test_a_payment_over_the_threshold_is_not_also_a_split if {
+	d := decide(object.union(with_payment({"amount_paise": 60000}), {"recent": [{"payee_vpa": "dairy@ybl", "amount_paise": 100}]}))
+	d.reasons == ["over_approval_threshold"]
+}
+
+test_recent_payments_never_turn_a_deny_into_approval if {
+	d := decide(object.union(with_payment({"payee_vpa": "refund@scam", "category": ""}), {"recent": [{"payee_vpa": "refund@scam", "amount_paise": 45000}]}))
+	d.verdict == "deny"
+}

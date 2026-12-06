@@ -50,6 +50,19 @@ type Rail interface {
 	Status(ctx context.Context, txnID string) (Txn, error)
 }
 
+// Payee is a merchant as the rail knows it. Its category comes from the
+// rail (in UPI, from the merchant's registration), not from the agent.
+type Payee struct {
+	VPA      string
+	Name     string
+	Category string
+}
+
+// Directory lists the merchants a rail knows.
+type Directory interface {
+	Payees(ctx context.Context) ([]Payee, error)
+}
+
 // RefundRequest asks the rail to give a settled payment's money back.
 // ClientRef identifies the attempt: the same (TxnID, ClientRef) always
 // returns the same refund, so a retried call never refunds twice.

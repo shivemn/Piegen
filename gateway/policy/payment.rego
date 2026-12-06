@@ -5,7 +5,10 @@
 #   agent    {id, status}
 #   mandate  {id, version, agent_id, status, per_txn_cap_paise, approval_threshold_paise,
 #             allowed_payees, allowed_categories, valid_from, valid_until}
-#   payment  {payee_vpa, category, amount_paise}
+#   payment  {payee_vpa, category, amount_paise}; category is the payee's
+#            verified category from the merchant directory, never the agent's claim
+#   recent   [{payee_vpa, amount_paise}]: this agent's other payments in the
+#            last few minutes that moved or are moving money
 #
 # Output: data.piegen.payment.decision = {verdict, reasons}
 #   verdict  "deny" if any deny rule fires, else "require_approval" if any
@@ -29,6 +32,22 @@ deny contains "payee_not_in_mandate" if not payee_allowed
 deny contains "over_per_payment_cap" if not within_per_payment_cap
 
 approval contains "over_approval_threshold" if input.payment.amount_paise > input.mandate.approval_threshold_paise
+
+# Splitting a big payment into small ones (or a loop) doesn't dodge the
+# threshold: the agent's last few minutes of payments count with this one.
+approval contains "split_over_threshold" if {
+	input.payment.amount_paise <= input.mandate.approval_threshold_paise
+	count(input.recent) > 0
+	sum([r.amount_paise | some r in input.recent]) + input.payment.amount_paise > input.mandate.approval_threshold_paise
+}
+
+# The same amount to the same payee again within minutes is usually a retry
+# loop or a double order.
+approval contains "repeat_payment" if {
+	some r in input.recent
+	lower(r.payee_vpa) == lower(input.payment.payee_vpa)
+	r.amount_paise == input.payment.amount_paise
+}
 
 in_window if {
 	now := time.parse_rfc3339_ns(input.now)

@@ -23,8 +23,9 @@ type Client struct {
 }
 
 var (
-	_ rail.Rail     = (*Client)(nil)
-	_ rail.Refunder = (*Client)(nil)
+	_ rail.Rail      = (*Client)(nil)
+	_ rail.Refunder  = (*Client)(nil)
+	_ rail.Directory = (*Client)(nil)
 )
 
 func (c *Client) Name() string { return "railsim" }
@@ -113,6 +114,19 @@ func (c *Client) Refund(ctx context.Context, r rail.RefundRequest) (rail.Refund,
 // RefundStatus reads a refund.
 func (c *Client) RefundStatus(ctx context.Context, refundID string) (rail.Refund, error) {
 	return c.refund(ctx, http.MethodGet, "/refund/"+refundID, nil)
+}
+
+// Payees lists the simulator's merchants.
+func (c *Client) Payees(ctx context.Context) ([]rail.Payee, error) {
+	var w []struct{ VPA, Name, Category string }
+	if err := c.call(ctx, http.MethodGet, "/payees", nil, &w); err != nil {
+		return nil, err
+	}
+	out := make([]rail.Payee, len(w))
+	for i, p := range w {
+		out[i] = rail.Payee{VPA: p.VPA, Name: p.Name, Category: p.Category}
+	}
+	return out, nil
 }
 
 func (c *Client) txn(ctx context.Context, method, path string, body []byte) (rail.Txn, error) {

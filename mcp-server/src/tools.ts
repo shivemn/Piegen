@@ -26,6 +26,9 @@ export const REASONS: Record<string, string> = {
   risk_unavailable: "the risk check is unavailable, so the user is asked",
   approval_fatigue: "this agent asked for approval too often and has been suspended",
   irreversible_action: "the payment could not be undone, so the user is asked",
+  category_mismatch: "the category given doesn't match what the bank knows about this payee",
+  split_over_threshold: "with your payments of the last few minutes, this goes over what the user lets you pay without asking",
+  repeat_payment: "the same amount to the same payee again within minutes looks like a duplicate, so the user is asked",
 };
 
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });

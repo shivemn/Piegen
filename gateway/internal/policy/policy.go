@@ -27,7 +27,18 @@ type Input struct {
 	Now     time.Time
 	Agent   domain.Agent
 	Mandate domain.Mandate
+	// Payment's Category must be the payee's verified category (from the
+	// merchant directory), never the agent's claim.
 	Payment domain.Intent
+	// Recent is this agent's other payments in the last few minutes that
+	// moved or are moving money.
+	Recent []Recent
+}
+
+// Recent is one of the agent's recent payments.
+type Recent struct {
+	PayeeVPA string
+	Amount   domain.Money
 }
 
 // Decision is the policy's answer and the version of the rules that gave it.
@@ -101,6 +112,10 @@ func (e *Engine) Decide(ctx context.Context, in Input) (Decision, error) {
 // Times are RFC 3339 strings and money is integer paise.
 func (in Input) document() (any, error) {
 	m, p := in.Mandate, in.Payment
+	recent := make([]map[string]any, 0, len(in.Recent))
+	for _, r := range in.Recent {
+		recent = append(recent, map[string]any{"payee_vpa": r.PayeeVPA, "amount_paise": int64(r.Amount)})
+	}
 	raw, err := json.Marshal(map[string]any{
 		"now":   in.Now.UTC().Format(time.RFC3339Nano),
 		"agent": map[string]any{"id": in.Agent.ID, "status": string(in.Agent.Status)},
@@ -111,6 +126,7 @@ func (in Input) document() (any, error) {
 			"valid_from": m.ValidFrom.UTC().Format(time.RFC3339Nano), "valid_until": m.ValidUntil.UTC().Format(time.RFC3339Nano),
 		},
 		"payment": map[string]any{"payee_vpa": p.PayeeVPA, "category": p.Category, "amount_paise": int64(p.Amount)},
+		"recent":  recent,
 	})
 	if err != nil {
 		return nil, err

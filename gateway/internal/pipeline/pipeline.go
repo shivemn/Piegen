@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/shivemn/piegen/gateway/internal/budget"
@@ -45,6 +46,16 @@ type Policy interface {
 type Budget interface {
 	Reserve(ctx context.Context, h budget.Hold) (budget.Result, error)
 	Release(ctx context.Context, mandateID, intentID string) (budget.Outcome, domain.Money, error)
+}
+
+// Merchants gives each payee's verified category (merchants.Directory).
+type Merchants interface {
+	Category(ctx context.Context, vpa string) (category string, known bool, err error)
+}
+
+// History lists an agent's recent payments that moved or are moving money.
+type History interface {
+	Recent(ctx context.Context, agentID, exceptIntentID string, since time.Time) ([]policy.Recent, error)
 }
 
 // Recorder stores decisions.
@@ -80,6 +91,13 @@ type Pipeline struct {
 	Risk       risk.Scorer
 	Thresholds risk.Thresholds
 	Recorder   Recorder
+	// Merchants supplies the payee's real category; without it, no payment
+	// is ever allowed by category (the agent's claim is never used).
+	Merchants Merchants
+	// History, if set, gives the policy the agent's payments of the last
+	// RecentWindow (default 10 minutes), against split payments and loops.
+	History      History
+	RecentWindow time.Duration
 	// Fatigue, if set, limits how often one agent may ask for approval
 	// (fatigue.Guard). Over the limit, the payment is denied and the
 	// recorder suspends the agent.
@@ -116,9 +134,36 @@ func (p *Pipeline) Decide(ctx context.Context, rec intents.Record) (Result, erro
 	}
 	step("load", t0)
 
+	// What the policy sees: the payee's real category, not the agent's
+	// claim, and the agent's recent payments.
+	t0 = time.Now()
+	payment, mismatch := rec.Intent, false
+	payment.Category = ""
+	if p.Merchants != nil {
+		cat, known, err := p.Merchants.Category(ctx, rec.PayeeVPA)
+		if err != nil {
+			p.log().Warn("merchant directory unavailable; no category can allow this payment", "intent", rec.ID, "err", err)
+		}
+		if known {
+			payment.Category = cat
+			mismatch = rec.Category != "" && !strings.EqualFold(rec.Category, cat)
+		}
+	}
+	var recent []policy.Recent
+	if p.History != nil {
+		window := p.RecentWindow
+		if window <= 0 {
+			window = 10 * time.Minute
+		}
+		if recent, err = p.History.Recent(ctx, rec.AgentID, rec.ID, start.Add(-window)); err != nil {
+			return Result{}, fmt.Errorf("pipeline: recent payments: %w", err)
+		}
+	}
+	step("context", t0)
+
 	// 1. Policy: is this payment allowed at all?
 	t0 = time.Now()
-	pol, err := p.Policy.Decide(ctx, policy.Input{Now: start, Agent: agent, Mandate: mandate, Payment: rec.Intent})
+	pol, err := p.Policy.Decide(ctx, policy.Input{Now: start, Agent: agent, Mandate: mandate, Payment: payment, Recent: recent})
 	if err != nil {
 		return Result{}, fmt.Errorf("pipeline: %w", err)
 	}
@@ -128,6 +173,11 @@ func (p *Pipeline) Decide(ctx context.Context, rec intents.Record) (Result, erro
 		IntentID: rec.ID, Verdict: pol.Verdict, PolicyVersion: pol.PolicyVersion, ModelVersion: "skipped",
 	}
 	d.Reasons = append(d.Reasons, pol.Reasons...)
+	if mismatch {
+		// An agent that misnames a payee's category has been told to, or is lying.
+		d.Verdict = domain.VerdictDeny
+		d.Reasons = append(d.Reasons, domain.ReasonCategoryMismatch)
+	}
 
 	// 2. Budget: hold the money, within the rate limit.
 	held := false

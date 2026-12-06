@@ -56,6 +56,9 @@ const (
 	ReasonRiskUnavailable    Reason = "risk_unavailable" // the scorer failed; a human decides
 	ReasonApprovalFatigue    Reason = "approval_fatigue" // too many approval requests this hour; the agent is suspended
 	ReasonIrreversible       Reason = "irreversible_action"
+	ReasonCategoryMismatch   Reason = "category_mismatch"    // the agent claimed a category the payee doesn't have
+	ReasonSplitOverThreshold Reason = "split_over_threshold" // with this agent's last few minutes of payments, over the approval threshold
+	ReasonRepeatPayment      Reason = "repeat_payment"       // the same amount to the same payee again within minutes
 )
 
 // Decision records why the gateway decided what it did.

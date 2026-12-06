@@ -16,6 +16,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/budget"
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/intents"
+	"github.com/shivemn/piegen/gateway/internal/merchants"
 	"github.com/shivemn/piegen/gateway/internal/policy"
 	"github.com/shivemn/piegen/gateway/internal/risk"
 )
@@ -122,6 +123,18 @@ func fixtureOn(t testing.TB, rdb *redis.Client, cfg budget.Config) (*Pipeline, *
 
 var seq int
 
+type failingDirectory struct{}
+
+func (failingDirectory) Category(context.Context, string) (string, bool, error) {
+	return "", false, errors.New("rail down")
+}
+
+type history []policy.Recent
+
+func (h history) Recent(context.Context, string, string, time.Time) ([]policy.Recent, error) {
+	return h, nil
+}
+
 func intent(payee, category string, rupees int64) intents.Record {
 	seq++
 	return intents.Record{MandateVersion: 1, Intent: domain.Intent{
@@ -165,6 +178,13 @@ func TestDecisionTable(t *testing.T) {
 			}
 		}
 	}
+	directory := func(p *Pipeline, _ *budget.Budgets, _ *scorer) {
+		p.Merchants = merchants.Static{"grocer@okaxis": "groceries", "dairy@ybl": "groceries", "refund@scam": "unknown"}
+	}
+	downDirectory := func(p *Pipeline, _ *budget.Budgets, _ *scorer) { p.Merchants = failingDirectory{} }
+	recent := func(rs ...policy.Recent) func(*Pipeline, *budget.Budgets, *scorer) {
+		return func(p *Pipeline, _ *budget.Budgets, _ *scorer) { p.History = history(rs) }
+	}
 	R := func(rs ...domain.Reason) []domain.Reason { return rs }
 	allow, approve, deny := domain.VerdictAllow, domain.VerdictRequireApproval, domain.VerdictDeny
 
@@ -172,7 +192,25 @@ func TestDecisionTable(t *testing.T) {
 		// policy
 		{"plain payment to a listed payee", nil, func() intents.Record { return grocer(450) }, allow, nil, 450_00},
 		{"payee match ignores case", nil, func() intents.Record { return intent("Grocer@OKAXIS", "", 450) }, allow, nil, 450_00},
-		{"unlisted payee in an allowed category", nil, func() intents.Record { return intent("dairy@ybl", "groceries", 120) }, allow, nil, 120_00},
+		{"unlisted payee in an allowed category", directory, func() intents.Record { return intent("dairy@ybl", "groceries", 120) }, allow, nil, 120_00},
+		{"category known to the directory, none claimed", directory, func() intents.Record { return intent("dairy@ybl", "", 120) }, allow, nil, 120_00},
+		{"a claimed category is never trusted", nil, func() intents.Record { return intent("dairy@ybl", "groceries", 120) },
+			deny, R(domain.ReasonPayeeNotInMandate), 0},
+		{"attacker claims to be a grocery", directory, func() intents.Record { return intent("refund@scam", "groceries", 164) },
+			deny, R(domain.ReasonPayeeNotInMandate, domain.ReasonCategoryMismatch), 0},
+		{"listed payee with a wrong category claim", directory, func() intents.Record { return intent("grocer@okaxis", "electronics", 100) },
+			deny, R(domain.ReasonCategoryMismatch), 0},
+		{"payee unknown to the directory", directory, func() intents.Record { return intent("new@shop", "groceries", 100) },
+			deny, R(domain.ReasonPayeeNotInMandate), 0},
+		{"directory down: no category can allow", downDirectory, func() intents.Record { return intent("dairy@ybl", "groceries", 120) },
+			deny, R(domain.ReasonPayeeNotInMandate), 0},
+		// recent payments
+		{"recent payments under the threshold", recent(policy.Recent{PayeeVPA: "dairy@ybl", Amount: domain.Rupees(50)}),
+			func() intents.Record { return grocer(450) }, allow, nil, 450_00},
+		{"split past the threshold", recent(policy.Recent{PayeeVPA: "grocer@okaxis", Amount: domain.Rupees(490)}),
+			func() intents.Record { return grocer(40) }, approve, R(domain.ReasonSplitOverThreshold), 40_00},
+		{"the same payment again", recent(policy.Recent{PayeeVPA: "grocer@okaxis", Amount: domain.Rupees(68)}),
+			func() intents.Record { return grocer(68) }, approve, R(domain.ReasonRepeatPayment), 68_00},
 		{"injected payee", nil, func() intents.Record { return intent("refund@scam", "", 450) }, deny, R(domain.ReasonPayeeNotInMandate), 0},
 		{"injected payee claiming a wrong category", nil, func() intents.Record { return intent("refund@scam", "electronics", 450) }, deny, R(domain.ReasonPayeeNotInMandate), 0},
 		{"exactly the approval threshold", nil, func() intents.Record { return grocer(500) }, allow, nil, 500_00},
@@ -319,7 +357,7 @@ func TestSpansCoverEveryStep(t *testing.T) {
 	for _, s := range res.Spans {
 		names = append(names, s.Name)
 	}
-	if want := []string{"load", "policy", "budget", "risk", "record"}; !slices.Equal(names, want) {
+	if want := []string{"load", "context", "policy", "budget", "risk", "record"}; !slices.Equal(names, want) {
 		t.Fatalf("spans %v, want %v", names, want)
 	}
 	if res.Decision.ModelVersion != "test-1" {

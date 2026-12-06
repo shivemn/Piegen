@@ -19,6 +19,7 @@
 //	PIEGEN_APPROVALS_PER_HOUR  approval requests one agent may make in an hour before it is suspended (default 5)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
+//	PIEGEN_RECENT_WINDOW  how far back a payment's recent payments count against split payments and loops (default 10m)
 //	PIEGEN_UNDO_WINDOW    how long a payment can be undone after its decision (default 168h, a week)
 //	PIEGEN_DRILL_EVERY    how often the refund drill pays ₹1 to drill@piegen and refunds it (default 168h; "off")
 //	PIEGEN_RECONCILE_EVERY how often the reconciler runs (default 1m; "off" to disable)
@@ -51,6 +52,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/fatigue"
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
+	"github.com/shivemn/piegen/gateway/internal/merchants"
 	"github.com/shivemn/piegen/gateway/internal/migrate"
 	"github.com/shivemn/piegen/gateway/internal/payments"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
@@ -134,6 +136,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return fmt.Errorf("PIEGEN_APPROVAL_TTL: want at least 1m and under the budget hold (%s), got %q",
 				budgets.HoldTTL(), os.Getenv("PIEGEN_APPROVAL_TTL"))
 		}
+		recentWindow, err := time.ParseDuration(envOr("PIEGEN_RECENT_WINDOW", "10m"))
+		if err != nil || recentWindow < time.Minute {
+			return fmt.Errorf("PIEGEN_RECENT_WINDOW: want a duration of at least 1m, got %q", os.Getenv("PIEGEN_RECENT_WINDOW"))
+		}
 		undoWindow, err := time.ParseDuration(envOr("PIEGEN_UNDO_WINDOW", "168h"))
 		if err != nil || undoWindow < time.Minute {
 			return fmt.Errorf("PIEGEN_UNDO_WINDOW: want a duration of at least 1m, got %q", os.Getenv("PIEGEN_UNDO_WINDOW"))
@@ -150,6 +156,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
 			Budget: budgets, Risk: scorer, Recorder: store.Decisions{DB: conn, ApprovalTTL: approvalTTL, StepUpAbove: stepUpAbove, UndoWindow: undoWindow},
 			Fatigue: guard, Log: log,
+			History: store.Intents{DB: conn}, RecentWindow: recentWindow,
 		}
 		deps := api.Deps{
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
@@ -186,6 +193,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 				return fmt.Errorf("PIEGEN_WEBHOOK_SECRET must be at least 16 characters when PIEGEN_RAIL_URL is set")
 			}
 			client := &railsim.Client{BaseURL: railURL}
+			decider.Merchants = &merchants.Directory{Source: client}
 			payer := envOr("PIEGEN_PAYER_VPA", "user@piegen")
 			svc := &payments.Service{
 				Rail: client, Store: store.Payments{DB: conn}, Budget: budgets,

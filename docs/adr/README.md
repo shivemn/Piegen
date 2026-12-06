@@ -12,3 +12,4 @@ Short notes on choices that are hard to reverse, so the reasoning survives. A ne
 | [6](0006-plain-sql-and-a-built-in-migrator.md) | Plain SQL with database/sql, and a built-in migrator | accepted |
 | [7](0007-pluggable-risk-scoring.md) | Risk scorers chosen by configuration; payee risk as a parallel second opinion | accepted |
 | [8](0008-undo-and-the-kill-switch.md) | Undo and the kill switch: refunds from a plan written before the money moves | accepted |
+| [9](0009-verified-categories-and-recent-payments.md) | Verified merchant categories, and rules on recent payments | accepted |

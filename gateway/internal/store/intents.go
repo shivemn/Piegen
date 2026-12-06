@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/outbox"
+	"github.com/shivemn/piegen/gateway/internal/policy"
 )
 
 // Intents implements intents.Store on Postgres.
@@ -91,4 +93,29 @@ func (s Intents) CreateOrGet(ctx context.Context, rec intents.Record, hash [32]b
 		return intents.Record{}, [32]byte{}, false, err
 	}
 	return rec, hash, true, nil
+}
+
+// Recent lists the agent's payments created since since, other than
+// exceptIntentID, that moved or are moving money (or will once the user
+// approves them, which doesn't count yet: only authorised onwards).
+func (s Intents) Recent(ctx context.Context, agentID, exceptIntentID string, since time.Time) ([]policy.Recent, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT payee_vpa, amount_paise FROM payment_intents
+		WHERE agent_id = $1 AND id <> $2 AND created_at >= $3
+		  AND state IN ('authorised', 'submitted', 'pending_check', 'settled')
+		ORDER BY created_at`, agentID, exceptIntentID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []policy.Recent
+	for rows.Next() {
+		var r policy.Recent
+		var paise int64
+		if err := rows.Scan(&r.PayeeVPA, &paise); err != nil {
+			return nil, err
+		}
+		r.Amount = domain.Money(paise)
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

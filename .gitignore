@@ -29,3 +29,6 @@ Thumbs.db
 
 # Demo keys (piegen-demo)
 .piegen-demo/
+
+# Redis snapshots from local runs
+dump.rdb
