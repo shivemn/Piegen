@@ -84,6 +84,8 @@ type Lists interface {
 	AgentsFor(ctx context.Context, userID string) ([]domain.Agent, error)
 	PaymentsUnder(ctx context.Context, userID, mandateID string, limit int) ([]intents.Record, error)
 	PlansUnder(ctx context.Context, userID, mandateID string) (map[string]domain.ReversalPlan, error)
+	IntentFor(ctx context.Context, userID, intentID string) (intents.Record, error)
+	LedgerFor(ctx context.Context, userID string, before int64, limit int) ([]store.LedgerRow, error)
 }
 
 // AgentMandates reads mandates for the agent they were granted to.
@@ -285,21 +287,7 @@ func Handler(d Deps) http.Handler {
 				writeErr(w, err)
 				return
 			}
-			var dec *domain.Decision
-			if d.Decider != nil {
-				if x, err := d.Decider.Decision(r.Context(), rec.ID); err == nil {
-					dec = &x
-				} else if !errors.Is(err, pipeline.ErrNoDecision) {
-					writeErr(w, err)
-					return
-				}
-			}
-			rows, err := d.Ledger.Rows(r.Context(), rec.ID)
-			if err != nil {
-				writeErr(w, err)
-				return
-			}
-			signed, err := d.Receipts.Sign(receipt.Build(rec.Intent, rec.MandateVersion, dec, rows, time.Now()))
+			signed, err := d.receiptFor(r.Context(), rec)
 			if err != nil {
 				writeErr(w, err)
 				return
@@ -473,6 +461,44 @@ func Handler(d Deps) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 		}))
+		mux.Handle("GET /v1/ledger", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			if limit <= 0 || limit > 200 {
+				limit = 50
+			}
+			rows, err := d.Lists.LedgerFor(r.Context(), p.ID, max(before, 0), limit)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := []LedgerRowJSON{}
+			for _, x := range rows {
+				out = append(out, LedgerRowJSON{Seq: x.Seq, IntentID: x.IntentID, Event: string(x.Event), AgentID: x.AgentID,
+					PayeeVPA: x.PayeeVPA, AmountPaise: int64(x.Amount), PayloadHash: hex.EncodeToString(x.PayloadHash[:]),
+					PrevHash: hex.EncodeToString(x.PrevHash[:]), Hash: hex.EncodeToString(x.Hash[:]), CreatedAt: x.CreatedAt.UTC(),
+					HashOK: x.HashOK, LinkOK: x.LinkOK})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"rows": out})
+		}))
+		if d.Receipts != nil && d.Ledger != nil {
+			// The same signed receipt an agent gets, for the user who owns the payment.
+			mux.Handle("GET /v1/payments/{id}/receipt", user(func(w http.ResponseWriter, r *http.Request) {
+				p, _ := auth.FromContext(r.Context())
+				rec, err := d.Lists.IntentFor(r.Context(), p.ID, r.PathValue("id"))
+				if err != nil {
+					writeErr(w, err)
+					return
+				}
+				signed, err := d.receiptFor(r.Context(), rec)
+				if err != nil {
+					writeErr(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, signed)
+			}))
+		}
 		mux.Handle("GET /v1/mandates/{id}/payments", user(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := auth.FromContext(r.Context())
 			recs, err := d.Lists.PaymentsUnder(r.Context(), p.ID, r.PathValue("id"), 500)
@@ -771,6 +797,22 @@ type IntentJSON struct {
 	Decision       *DecisionJSON `json:"decision,omitempty"`
 }
 
+// LedgerRowJSON is one of the user's ledger rows, rechecked as it was read.
+type LedgerRowJSON struct {
+	Seq         int64     `json:"seq"`
+	IntentID    string    `json:"intent_id"`
+	Event       string    `json:"event"`
+	AgentID     string    `json:"agent_id"`
+	PayeeVPA    string    `json:"payee_vpa"`
+	AmountPaise int64     `json:"amount_paise"`
+	PayloadHash string    `json:"payload_hash"`
+	PrevHash    string    `json:"prev_hash"`
+	Hash        string    `json:"hash"`
+	CreatedAt   time.Time `json:"created_at"`
+	HashOK      bool      `json:"hash_ok"` // the hash matches the row's contents
+	LinkOK      bool      `json:"link_ok"` // prev_hash matches the row before
+}
+
 // PaymentJSON is a payment in a mandate's list, with whether it can be undone.
 type PaymentJSON struct {
 	IntentJSON
@@ -877,6 +919,23 @@ func reversalToJSON(j reversal.Job) ReversalJSON {
 		out.NextAttemptAt = &t
 	}
 	return out
+}
+
+// receiptFor builds and signs a payment's receipt: its decision and ledger rows.
+func (d Deps) receiptFor(ctx context.Context, rec intents.Record) (receipt.Signed, error) {
+	var dec *domain.Decision
+	if d.Decider != nil {
+		if x, err := d.Decider.Decision(ctx, rec.ID); err == nil {
+			dec = &x
+		} else if !errors.Is(err, pipeline.ErrNoDecision) {
+			return receipt.Signed{}, err
+		}
+	}
+	rows, err := d.Ledger.Rows(ctx, rec.ID)
+	if err != nil {
+		return receipt.Signed{}, err
+	}
+	return d.Receipts.Sign(receipt.Build(rec.Intent, rec.MandateVersion, dec, rows, time.Now()))
 }
 
 func approvalToJSON(v approvals.View) ApprovalJSON {

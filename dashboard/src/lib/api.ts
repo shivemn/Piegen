@@ -92,6 +92,21 @@ export interface ContainSummary {
 	in_flight: number;
 }
 
+export interface LedgerRow {
+	seq: number;
+	intent_id: string;
+	event: string;
+	agent_id: string;
+	payee_vpa: string;
+	amount_paise: number;
+	payload_hash: string;
+	prev_hash: string;
+	hash: string;
+	created_at: string;
+	hash_ok: boolean;
+	link_ok: boolean;
+}
+
 export interface LedgerCheck {
 	ok: boolean;
 	rows: number;
@@ -168,6 +183,17 @@ export class Client {
 	/** The key this session signs with, for signing mandates in the browser. */
 	get signingKey(): CryptoKey {
 		return this.key;
+	}
+
+	/** The user's ledger rows, newest first; before pages back from a seq. */
+	async ledger(before = 0, limit = 50): Promise<LedgerRow[]> {
+		const q = before > 0 ? `?before=${before}&limit=${limit}` : `?limit=${limit}`;
+		return (await this.request<{ rows: LedgerRow[] }>('GET', `/v1/ledger${q}`)).rows ?? [];
+	}
+
+	/** A payment's signed receipt, as the gateway issues it. */
+	receipt(intentId: string): Promise<Record<string, unknown>> {
+		return this.request('GET', `/v1/payments/${encodeURIComponent(intentId)}/receipt`);
 	}
 
 	verifyLedger(): Promise<LedgerCheck> {

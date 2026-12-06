@@ -157,6 +157,8 @@ Agents talk to the MCP server; the MCP server, the dashboard and the simulator t
 | `POST /v1/intents/{id}/undo` | Dashboard | Run the reversal plan |
 | `POST /v1/agents/{id}/contain` | Dashboard | Kill switch |
 | `GET /v1/ledger/verify` | Anyone | Recompute the hash chain and report the first break |
+| `GET /v1/ledger` | Dashboard | The user's ledger rows, newest first (`before`, `limit`), each rechecked against its hash and the row before |
+| `GET /v1/payments/{id}/receipt` | Dashboard | The signed receipt for one of the user's payments |
 | `GET /v1/stream` | Dashboard | Server-Sent Events feed: the user's events from the outbox, live (Postgres LISTEN/NOTIFY), resumable with `Last-Event-ID` |
 | `POST /v1/rail/webhooks` | UPI simulator | Payment and refund status updates |
 
@@ -388,7 +390,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **40. Live feed** (MVP): SSE stream of decisions with verdict, reasons and latency. Done when a decision appears on screen within 250 ms.
 - [x] **41. Mandates and agents** (MVP): mandate builder, agent pages with budget burn-down. Done when a mandate can be created and signed from the UI.
 - [x] **42. Approvals, undo and contain** (MVP): approval inbox, Undo button on receipts, kill switch with a confirm step. Done when each action works from the UI.
-- [ ] **43. Ledger explorer**: browse the chain, verify button, receipt download. Done when a tampered row is shown as broken.
+- [x] **43. Ledger explorer**: browse the chain, verify button, receipt download. Done when a tampered row is shown as broken.
 
 ### Phase H: Proving it (4 tasks)
 
