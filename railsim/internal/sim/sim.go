@@ -4,6 +4,7 @@
 package sim
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/shivemn/piegen/railsim/internal/tracing"
 )
 
 // MaxTxnPaise is the per-payment limit, matching UPI's common ₹1,00,000 cap.
@@ -72,6 +75,8 @@ type Txn struct {
 	RefundedPaise int64     `json:"refunded_paise"`           // sum of successful refunds
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+
+	trace string // traceparent of the request that started it
 }
 
 // Refund returns some or all of a successful payment to the payer.
@@ -104,6 +109,7 @@ type PayRequest struct {
 	MandateID   string `json:"mandate_id,omitempty"` // pay from this Reserve Pay block
 	AmountPaise int64  `json:"amount_paise"`
 	Note        string `json:"note"`
+	Trace       string `json:"-"` // the caller's traceparent, carried to the webhook
 }
 
 // Notifier is told about every settled payment and refund (the webhook
@@ -117,6 +123,7 @@ type Notifier interface {
 // Options configure a Sim.
 type Options struct {
 	SettleDelay time.Duration    // how long a payment stays PENDING
+	Tracer      *tracing.Tracer  // optional: settlement spans for traced payments
 	Now         func() time.Time // clock; defaults to time.Now
 	Notifier    Notifier         // may be nil
 	AdminToken  string           // enables /admin/faults when set; callers send "Authorization: Bearer <token>"
@@ -238,7 +245,7 @@ func (s *Sim) Pay(r PayRequest) (txn Txn, created bool, err error) {
 	now := s.opts.Now()
 	t := &Txn{
 		ID: newID("txn"), ClientRef: r.ClientRef, PayerVPA: r.PayerVPA, PayeeVPA: r.PayeeVPA, MandateID: r.MandateID,
-		AmountPaise: r.AmountPaise, Note: r.Note, Status: StatusPending, CreatedAt: now, UpdatedAt: now,
+		AmountPaise: r.AmountPaise, Note: r.Note, Status: StatusPending, CreatedAt: now, UpdatedAt: now, trace: r.Trace,
 	}
 	s.txns[t.ID] = t
 	s.byRef[[2]string{r.PayerVPA, r.ClientRef}] = t.ID
@@ -418,6 +425,18 @@ func (s *Sim) settle(id string) {
 	delete(s.timers, id)
 	n := s.opts.Notifier
 	s.mu.Unlock()
+
+	// The settlement joins the payer's trace, and its webhook follows it.
+	if snapshot.trace != "" && s.opts.Tracer != nil {
+		ctx, span := s.opts.Tracer.StartAt(tracing.WithRemote(context.Background(), snapshot.trace), "settle", tracing.Internal, snapshot.CreatedAt)
+		span.Set("railsim.txn_id", snapshot.ID)
+		span.Set("railsim.status", string(snapshot.Status))
+		if snapshot.FailureCode != "" {
+			span.Set("railsim.failure_code", snapshot.FailureCode)
+		}
+		span.EndAt(snapshot.UpdatedAt)
+		snapshot.trace = tracing.Traceparent(ctx)
+	}
 
 	// Queue the webhook before announcing the settlement, so anyone who
 	// waits for the settlement and then shuts the sender down cannot miss it.

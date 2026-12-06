@@ -27,6 +27,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
 	"github.com/shivemn/piegen/gateway/internal/stream"
+	"github.com/shivemn/piegen/gateway/internal/tracing"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
 
@@ -64,6 +65,7 @@ type Deps struct {
 	AgentMandates AgentMandates
 	Budgets       Budgets
 	Log           *slog.Logger
+	Metrics       *Metrics // optional
 }
 
 // Ledger reads the hash-chained ledger.
@@ -168,9 +170,27 @@ func Handler(d Deps) http.Handler {
 			w.Header().Set("Idempotent-Replay", "true")
 		}
 		out := intentToJSON(rec)
+		if span := tracing.FromContext(r.Context()); span != nil {
+			span.Set("piegen.intent_id", rec.ID)
+			span.Set("piegen.agent_id", rec.AgentID)
+			span.Set("piegen.amount_paise", int64(rec.Amount))
+		}
 		if d.Decider != nil {
 			// A retry of a payment that couldn't be decided runs the checks again.
-			res, err := d.Decider.Decide(r.Context(), rec)
+			t0 := time.Now()
+			dctx, dspan := tracing.Child(r.Context(), "decide", tracing.Internal)
+			res, err := d.Decider.Decide(dctx, rec)
+			if err == nil && res.Fresh {
+				for _, st := range res.Spans {
+					_, s := tracing.ChildAt(dctx, st.Name, tracing.Internal, st.Start)
+					s.EndAt(st.Start.Add(st.Dur))
+				}
+				dspan.Set("piegen.verdict", string(res.Decision.Verdict))
+				dspan.Set("piegen.reasons", strings.Join(reasonStrings(res.Decision.Reasons), ","))
+				d.Metrics.decided(string(res.Decision.Verdict), time.Since(t0))
+			}
+			dspan.Fail(err)
+			dspan.End()
 			if err != nil {
 				d.log().Error("decision failed", "intent", rec.ID, "err", err)
 				w.Header().Set("Retry-After", "1")
@@ -958,6 +978,14 @@ func decisionToJSON(d domain.Decision) *DecisionJSON {
 		Verdict: string(d.Verdict), Reasons: rs, RiskScore: d.RiskScore, PolicyVersion: d.PolicyVersion,
 		ModelVersion: d.ModelVersion, LatencyUS: d.Latency.Microseconds(), DecidedAt: d.DecidedAt.UTC(),
 	}
+}
+
+func reasonStrings(rs []domain.Reason) []string {
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		out[i] = string(r)
+	}
+	return out
 }
 
 // serverTiming renders the pipeline's steps for the Server-Timing header,

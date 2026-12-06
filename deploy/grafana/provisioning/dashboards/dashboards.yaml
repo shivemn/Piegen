@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: piegen
+    folder: Piegen
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

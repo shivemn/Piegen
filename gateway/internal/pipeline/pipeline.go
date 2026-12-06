@@ -70,8 +70,9 @@ type Recorder interface {
 
 // Span times one step.
 type Span struct {
-	Name string
-	Dur  time.Duration
+	Name  string
+	Dur   time.Duration
+	Start time.Time
 }
 
 // Result is a decided payment.
@@ -121,7 +122,7 @@ func (p *Pipeline) Decide(ctx context.Context, rec intents.Record) (Result, erro
 
 	start := p.now()
 	var spans []Span
-	step := func(name string, t0 time.Time) { spans = append(spans, Span{name, time.Since(t0)}) }
+	step := func(name string, t0 time.Time) { spans = append(spans, Span{name, time.Since(t0), t0}) }
 
 	t0 := time.Now()
 	agent, err := p.Agents.Agent(ctx, rec.AgentID)

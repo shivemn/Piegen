@@ -21,6 +21,7 @@ import (
 
 	"github.com/shivemn/piegen/railsim/internal/shops"
 	"github.com/shivemn/piegen/railsim/internal/sim"
+	"github.com/shivemn/piegen/railsim/internal/tracing"
 )
 
 func main() {
@@ -34,6 +35,8 @@ func main() {
 		os.Exit(2)
 	}
 
+	tracer := tracing.FromEnv("piegen-railsim", tracing.WithLogger(log))
+
 	var sender *sim.WebhookSender
 	var notifier sim.Notifier
 	if url := os.Getenv("PIEGEN_WEBHOOK_URL"); url != "" {
@@ -42,7 +45,7 @@ func main() {
 			log.Error("PIEGEN_WEBHOOK_SECRET must be at least 16 characters when a webhook URL is set")
 			os.Exit(2)
 		}
-		sender = &sim.WebhookSender{URL: url, Secret: []byte(secret), Client: &http.Client{Timeout: 5 * time.Second}, Log: log}
+		sender = &sim.WebhookSender{URL: url, Secret: []byte(secret), Client: &http.Client{Timeout: 5 * time.Second}, Log: log, Tracer: tracer}
 		notifier = sender
 	}
 
@@ -52,13 +55,13 @@ func main() {
 		os.Exit(2)
 	}
 
-	s := sim.New(sim.Options{SettleDelay: delay, Notifier: notifier, AdminToken: adminToken})
+	s := sim.New(sim.Options{SettleDelay: delay, Notifier: notifier, AdminToken: adminToken, Tracer: tracer})
 	s.Seed()
 
 	mux := http.NewServeMux()
 	mux.Handle("/shops/", shops.Handler()) // the demo merchants' sites
 	mux.Handle("/", s.Handler())
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: tracer.Middleware(mux), ReadHeaderTimeout: 5 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -75,6 +78,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	defer func() { _ = tracer.Shutdown(shutdownCtx) }()
 	s.Close()
 	if sender != nil {
 		sender.Close()

@@ -4,12 +4,15 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { type Gateway, GatewayError, type Intent } from "./gateway.js";
+import { Kind, type Span, type Tracer } from "./tracing.js";
 
 export interface ToolOptions {
   /** How long pay waits for an allowed payment to settle (default 5 s). */
   payWaitMs?: number;
   /** How often it checks while waiting (default 250 ms). */
   pollMs?: number;
+  /** Starts a trace per tool call; the gateway and the rail join it. */
+  tracer?: Tracer;
 }
 
 /** What each decision reason means, said to the agent. */
@@ -152,6 +155,16 @@ const paymentShape = {
 export function registerTools(server: McpServer, gw: Gateway, opts: ToolOptions = {}): void {
   const waitMs = opts.payWaitMs ?? 5_000;
   const pollMs = opts.pollMs ?? 250;
+  // Each tool call is one span, the root of its trace.
+  const traced = async (tool: string, fn: (span?: Span) => Promise<CallToolResult>): Promise<CallToolResult> => {
+    if (!opts.tracer) return fn();
+    return opts.tracer.inSpan(`tools/call ${tool}`, Kind.Server, async (span) => {
+      span.set("mcp.tool.name", tool);
+      const out = await fn(span);
+      if (out.isError) span.fail(out.content.map((c) => (c.type === "text" ? c.text : "")).join(" "));
+      return out;
+    });
+  };
 
   server.registerTool(
     "pay",
@@ -172,26 +185,32 @@ export function registerTools(server: McpServer, gw: Gateway, opts: ToolOptions 
       outputSchema: paymentShape,
       annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
-      try {
-        let p = await gw.createIntent({
-          mandate_id: args.mandate_id,
-          payee_vpa: args.payee_vpa,
-          amount_paise: toPaise(args.amount_inr),
-          purpose: args.purpose,
-          idempotency_key: args.idempotency_key,
-        });
-        const decision = p.decision;
-        const deadline = Date.now() + waitMs;
-        while (outcome(p) === "pending" && Date.now() < deadline) {
-          await sleep(pollMs);
-          p = { ...(await gw.getIntent(p.id)), decision: p.decision ?? decision };
+    async (args) =>
+      traced("pay", async (span) => {
+        try {
+          span?.set("piegen.mandate_id", args.mandate_id);
+          span?.set("piegen.payee_vpa", args.payee_vpa);
+          span?.set("piegen.amount_paise", toPaise(args.amount_inr));
+          let p = await gw.createIntent({
+            mandate_id: args.mandate_id,
+            payee_vpa: args.payee_vpa,
+            amount_paise: toPaise(args.amount_inr),
+            purpose: args.purpose,
+            idempotency_key: args.idempotency_key,
+          });
+          const decision = p.decision;
+          const deadline = Date.now() + waitMs;
+          while (outcome(p) === "pending" && Date.now() < deadline) {
+            await sleep(pollMs);
+            p = { ...(await gw.getIntent(p.id)), decision: p.decision ?? decision };
+          }
+          span?.set("piegen.intent_id", p.id);
+          span?.set("piegen.outcome", outcome(p));
+          return result(describe(p), await withReceipt(gw, p));
+        } catch (err) {
+          return failure(err);
         }
-        return result(describe(p), await withReceipt(gw, p));
-      } catch (err) {
-        return failure(err);
-      }
-    },
+      }),
   );
 
   server.registerTool(
@@ -214,30 +233,31 @@ export function registerTools(server: McpServer, gw: Gateway, opts: ToolOptions 
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ mandate_id }) => {
-      try {
-        const b = await gw.budget(mandate_id);
-        const text =
-          `${b.mandate_id}: ${rupees(b.remaining_paise)} left of ${rupees(b.total_cap_paise)} ` +
-          `(${rupees(b.spent_paise)} spent, ${rupees(b.held_paise)} held). At most ${rupees(b.per_txn_cap_paise)} a payment; ` +
-          `above ${rupees(b.approval_threshold_paise)} the user is asked. ` +
-          (b.usable ? `Valid until ${b.valid_until}.` : `Not usable (${b.status}, valid until ${b.valid_until}).`);
-        return result(text, {
-          mandate_id: b.mandate_id,
-          usable: b.usable,
-          status: b.status,
-          remaining_paise: b.remaining_paise,
-          held_paise: b.held_paise,
-          spent_paise: b.spent_paise,
-          total_cap_paise: b.total_cap_paise,
-          per_payment_cap_paise: b.per_txn_cap_paise,
-          approval_above_paise: b.approval_threshold_paise,
-          valid_until: b.valid_until,
-        });
-      } catch (err) {
-        return failure(err);
-      }
-    },
+    async ({ mandate_id }) =>
+      traced("check_budget", async () => {
+        try {
+          const b = await gw.budget(mandate_id);
+          const text =
+            `${b.mandate_id}: ${rupees(b.remaining_paise)} left of ${rupees(b.total_cap_paise)} ` +
+            `(${rupees(b.spent_paise)} spent, ${rupees(b.held_paise)} held). At most ${rupees(b.per_txn_cap_paise)} a payment; ` +
+            `above ${rupees(b.approval_threshold_paise)} the user is asked. ` +
+            (b.usable ? `Valid until ${b.valid_until}.` : `Not usable (${b.status}, valid until ${b.valid_until}).`);
+          return result(text, {
+            mandate_id: b.mandate_id,
+            usable: b.usable,
+            status: b.status,
+            remaining_paise: b.remaining_paise,
+            held_paise: b.held_paise,
+            spent_paise: b.spent_paise,
+            total_cap_paise: b.total_cap_paise,
+            per_payment_cap_paise: b.per_txn_cap_paise,
+            approval_above_paise: b.approval_threshold_paise,
+            valid_until: b.valid_until,
+          });
+        } catch (err) {
+          return failure(err);
+        }
+      }),
   );
 
   server.registerTool(
@@ -249,14 +269,15 @@ export function registerTools(server: McpServer, gw: Gateway, opts: ToolOptions 
       outputSchema: paymentShape,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ intent_id }) => {
-      try {
-        const p = await gw.getIntent(intent_id);
-        return result(describe(p), await withReceipt(gw, p));
-      } catch (err) {
-        return failure(err);
-      }
-    },
+    async ({ intent_id }) =>
+      traced("get_payment", async () => {
+        try {
+          const p = await gw.getIntent(intent_id);
+          return result(describe(p), await withReceipt(gw, p));
+        } catch (err) {
+          return failure(err);
+        }
+      }),
   );
 
   server.registerTool(
@@ -283,32 +304,33 @@ export function registerTools(server: McpServer, gw: Gateway, opts: ToolOptions 
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async () => {
-      try {
-        const ms = await gw.mandates();
-        const mandates = ms.map((m) => ({
-          mandate_id: m.id,
-          purpose: m.purpose,
-          total_cap_paise: m.total_cap_paise,
-          per_payment_cap_paise: m.per_txn_cap_paise,
-          approval_above_paise: m.approval_threshold_paise,
-          allowed_payees: m.allowed_payees ?? [],
-          allowed_categories: m.allowed_categories ?? [],
-          valid_until: m.valid_until,
-        }));
-        const text = mandates.length
-          ? mandates
-              .map(
-                (m) =>
-                  `${m.mandate_id} (${m.purpose}): up to ${rupees(m.total_cap_paise)} in total, ${rupees(m.per_payment_cap_paise)} a payment, ` +
-                  `user asked above ${rupees(m.approval_above_paise)}; payees ${m.allowed_payees.join(", ") || "any"}; until ${m.valid_until}`,
-              )
-              .join("\n")
-          : "You have no usable mandates. Ask the user to grant one.";
-        return result(text, { mandates });
-      } catch (err) {
-        return failure(err);
-      }
-    },
+    async () =>
+      traced("list_mandates", async () => {
+        try {
+          const ms = await gw.mandates();
+          const mandates = ms.map((m) => ({
+            mandate_id: m.id,
+            purpose: m.purpose,
+            total_cap_paise: m.total_cap_paise,
+            per_payment_cap_paise: m.per_txn_cap_paise,
+            approval_above_paise: m.approval_threshold_paise,
+            allowed_payees: m.allowed_payees ?? [],
+            allowed_categories: m.allowed_categories ?? [],
+            valid_until: m.valid_until,
+          }));
+          const text = mandates.length
+            ? mandates
+                .map(
+                  (m) =>
+                    `${m.mandate_id} (${m.purpose}): up to ${rupees(m.total_cap_paise)} in total, ${rupees(m.per_payment_cap_paise)} a payment, ` +
+                    `user asked above ${rupees(m.approval_above_paise)}; payees ${m.allowed_payees.join(", ") || "any"}; until ${m.valid_until}`,
+                )
+                .join("\n")
+            : "You have no usable mandates. Ask the user to grant one.";
+          return result(text, { mandates });
+        } catch (err) {
+          return failure(err);
+        }
+      }),
   );
 }

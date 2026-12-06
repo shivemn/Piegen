@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/shivemn/piegen/railsim/internal/tracing"
 )
 
 const maxBody = 64 << 10
@@ -39,6 +41,7 @@ func (s *Sim) Handler() http.Handler {
 		if !decodeJSON(w, r, &req) {
 			return
 		}
+		req.Trace = tracing.Traceparent(r.Context())
 		txn, created, err := s.Pay(req)
 		if err == nil {
 			// The payment already exists; only the answer is late. A client

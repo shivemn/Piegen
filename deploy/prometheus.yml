@@ -1,0 +1,9 @@
+# Prometheus for the local stack: scrapes the gateway's metrics port.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: piegen-gateway
+    static_configs:
+      - targets: ["gateway:9464"]

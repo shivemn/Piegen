@@ -9,6 +9,7 @@
 //	PIEGEN_AGENT_KEY     the agent's Ed25519 seed, base64 (piegen-keygen's private_seed)
 //	PIEGEN_AGENT_KEY_FILE  or a file holding it, instead of PIEGEN_AGENT_KEY
 //	PIEGEN_PAY_WAIT_MS   how long pay waits for settlement before returning a pending id (default 5000)
+//	OTEL_EXPORTER_OTLP_ENDPOINT  send traces here (OTLP/HTTP), e.g. http://localhost:4318
 //
 // stdout carries the MCP protocol, so everything else goes to stderr.
 import { readFileSync } from "node:fs";
@@ -17,6 +18,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { Gateway } from "./gateway.js";
 import { keyFromSeed } from "./signing.js";
 import { registerTools } from "./tools.js";
+import { Tracer } from "./tracing.js";
 
 export const SERVER_INFO = { name: "piegen", version: "0.1.0" };
 
@@ -49,10 +51,13 @@ function config() {
 
 async function main() {
   const cfg = config();
-  const gw = new Gateway({ baseURL: cfg.baseURL, agentId: cfg.agentId, key: cfg.key });
+  const tracer = Tracer.fromEnv("piegen-mcp");
+  const gw = new Gateway({ baseURL: cfg.baseURL, agentId: cfg.agentId, key: cfg.key, tracer });
   const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS });
-  registerTools(server, gw, { payWaitMs: cfg.waitMs });
-  await server.connect(new StdioServerTransport());
+  registerTools(server, gw, { payWaitMs: cfg.waitMs, tracer });
+  const transport = new StdioServerTransport();
+  transport.onclose = () => void tracer.flush();
+  await server.connect(transport);
   console.error(`piegen-mcp: ready as ${cfg.agentId}, gateway ${cfg.baseURL}`);
 }
 

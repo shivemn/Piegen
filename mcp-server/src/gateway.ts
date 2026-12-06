@@ -2,6 +2,7 @@
 // the agent's key; the gateway checks it before anything else.
 import type { KeyObject } from "node:crypto";
 import { signRequest } from "./signing.js";
+import { activeSpan, Kind, type Tracer } from "./tracing.js";
 
 export interface Decision {
   verdict: "allow" | "require_approval" | "deny";
@@ -74,6 +75,7 @@ export interface GatewayOptions {
   key: KeyObject;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  tracer?: Tracer;
 }
 
 export class Gateway {
@@ -118,13 +120,26 @@ export class Gateway {
     return this.call<Budget>("GET", `/v1/mandates/${encodeURIComponent(mandateId)}/budget`);
   }
 
-  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    if (!this.opts.tracer) return this.send<T>(method, path, body);
+    // Name the span after the route, not the ids in it.
+    const route = path.replace(/\/(int|man|agt)_[A-Za-z0-9_]+/g, "/{id}");
+    return this.opts.tracer.inSpan(`${method} ${route}`, Kind.Client, (span) => {
+      span.set("http.request.method", method);
+      span.set("url.path", path);
+      return this.send<T>(method, path, body);
+    });
+  }
+
+  private async send<T>(method: string, path: string, body?: unknown): Promise<T> {
     const raw = body === undefined ? undefined : Buffer.from(JSON.stringify(body), "utf8");
     const headers: Record<string, string> = {
       ...signRequest({ method, requestURI: path, keyId: this.opts.agentId, key: this.opts.key, body: raw }),
       Accept: "application/json",
     };
     if (raw) headers["Content-Type"] = "application/json";
+    const span = activeSpan();
+    if (span) headers.traceparent = span.traceparent;
 
     let resp: Response;
     try {
@@ -137,6 +152,7 @@ export class Gateway {
     } catch (err) {
       throw new GatewayError(0, "unreachable", `could not reach the Piegen gateway at ${this.base}: ${(err as Error).message}`);
     }
+    span?.set("http.response.status_code", resp.status);
     const text = await resp.text();
     let json: unknown;
     try {

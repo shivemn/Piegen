@@ -55,6 +55,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/merchants"
+	"github.com/shivemn/piegen/gateway/internal/metrics"
 	"github.com/shivemn/piegen/gateway/internal/migrate"
 	"github.com/shivemn/piegen/gateway/internal/payments"
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
@@ -69,6 +70,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
 	"github.com/shivemn/piegen/gateway/internal/stream"
+	"github.com/shivemn/piegen/gateway/internal/tracing"
 	"github.com/shivemn/piegen/gateway/internal/web"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
@@ -91,6 +93,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if addr == "" {
 		addr = ":8080"
 	}
+
+	// Traces go to an OTLP/HTTP receiver when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	tracer := tracing.FromEnv("piegen-gateway", tracing.WithLogger(log))
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tracer.Shutdown(sctx)
+	}()
+	if tracer.Exporting() {
+		log.Info("tracing on")
+	}
+	reg := &metrics.Registry{}
+	apiMetrics := api.NewMetrics(reg)
 
 	var apiHandler http.Handler
 	if url := os.Getenv("PIEGEN_DATABASE_URL"); url != "" {
@@ -233,6 +248,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		} else {
 			log.Warn("PIEGEN_RAIL_URL is not set: authorised payments are not sent to a rail")
 		}
+		deps.Metrics = apiMetrics
+		store.RegisterGauges(reg, conn)
 		apiHandler = api.Handler(deps)
 
 		if every := envOr("PIEGEN_RECONCILE_EVERY", "1m"); every != "off" {
@@ -247,7 +264,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Warn("PIEGEN_DATABASE_URL is not set: serving /healthz only")
 	}
 
-	return server.Run(ctx, addr, server.Routes(apiHandler, web.Handler()), 10*time.Second, log)
+	if maddr := os.Getenv("PIEGEN_METRICS_ADDR"); maddr != "" {
+		// A separate port, so /metrics is never public by accident.
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", reg.Handler())
+		go func() {
+			if err := server.Run(ctx, maddr, mux, 5*time.Second, log); err != nil {
+				log.Error("metrics server stopped", "err", err)
+			}
+		}()
+	}
+	h := tracer.Middleware(apiMetrics.Middleware(server.Routes(apiHandler, web.Handler())))
+	return server.Run(ctx, addr, h, 10*time.Second, log)
 }
 
 // agentAdmin reinstates agents and clears their approval count.

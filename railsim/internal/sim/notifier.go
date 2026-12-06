@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shivemn/piegen/railsim/internal/tracing"
 	"github.com/shivemn/piegen/railsim/webhook"
 )
 
@@ -31,6 +32,7 @@ type WebhookSender struct {
 	MaxAttempts int           // default 5
 	BaseBackoff time.Duration // default 200ms, doubled each retry
 	Log         *slog.Logger
+	Tracer      *tracing.Tracer // optional: a span per delivery of a traced payment
 
 	wg        sync.WaitGroup
 	initOnce  sync.Once
@@ -44,7 +46,7 @@ func (w *WebhookSender) TxnSettled(t Txn, copies int) {
 	if t.Status == StatusFailure {
 		typ = "payment.failed"
 	}
-	w.queue(typ, t.UpdatedAt, t, copies)
+	w.queue(typ, t.UpdatedAt, t, copies, t.trace)
 }
 
 // RefundSettled sends a refund.succeeded (or refund.failed) event in the background.
@@ -53,11 +55,11 @@ func (w *WebhookSender) RefundSettled(r Refund, copies int) {
 	if r.Status == StatusFailure {
 		typ = "refund.failed"
 	}
-	w.queue(typ, r.UpdatedAt, r, copies)
+	w.queue(typ, r.UpdatedAt, r, copies, "")
 }
 
 // queue sends the event copies times, one after another, all with the same ID.
-func (w *WebhookSender) queue(typ string, at time.Time, data any, copies int) {
+func (w *WebhookSender) queue(typ string, at time.Time, data any, copies int, trace string) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		w.log().Error("webhook: cannot encode event data", "type", typ, "err", err)
@@ -70,13 +72,16 @@ func (w *WebhookSender) queue(typ string, at time.Time, data any, copies int) {
 	go func() {
 		defer w.wg.Done()
 		for range max(copies, 1) {
-			_ = w.Send(ev)
+			_ = w.send(ev, trace)
 		}
 	}()
 }
 
 // Send delivers one event, retrying on network errors and non-2xx answers.
-func (w *WebhookSender) Send(ev Event) error {
+func (w *WebhookSender) Send(ev Event) error { return w.send(ev, "") }
+
+// send delivers ev; with a traceparent, as part of that trace.
+func (w *WebhookSender) send(ev Event, trace string) error {
 	w.init()
 	body, err := json.Marshal(ev)
 	if err != nil {
@@ -92,7 +97,7 @@ func (w *WebhookSender) Send(ev Event) error {
 
 	var lastErr error
 	for i := 1; i <= attempts; i++ {
-		lastErr = w.post(body)
+		lastErr = w.post(body, ev.Type, i, trace)
 		if lastErr == nil {
 			return nil
 		}
@@ -111,14 +116,22 @@ func (w *WebhookSender) Send(ev Event) error {
 	return lastErr
 }
 
-func (w *WebhookSender) post(body []byte) error {
+func (w *WebhookSender) post(body []byte, typ string, attempt int, trace string) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if trace != "" {
+		ctx = tracing.WithRemote(ctx, trace)
+		var span *tracing.Span
+		ctx, span = w.Tracer.Start(ctx, "POST webhook "+typ, tracing.Client)
+		span.Set("railsim.attempt", attempt)
+		defer func() { span.Fail(err); span.End() }()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	tracing.Inject(ctx, req.Header)
 	// Signed per attempt, so a retry carries a fresh timestamp.
 	req.Header.Set(webhook.Header, webhook.Sign(w.Secret, time.Now(), body))
 

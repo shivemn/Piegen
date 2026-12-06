@@ -85,6 +85,10 @@ go run ./gateway/cmd/piegen-receipt receipt.json <public_key>  # same check, no 
 curl localhost:8080/v1/ledger/verify                 # recomputes the whole hash chain
 ```
 
+### Follow a payment
+
+`docker compose -f deploy/docker-compose.yml up -d` also starts Grafana Tempo, Prometheus and Grafana. Open Grafana at <http://localhost:3000>: the Piegen dashboard shows decision latency, verdicts, money held and approvals waiting, with the latest payment traces underneath. Each `pay` tool call is one trace through the MCP server, the gateway's checks, the UPI simulator's settlement and the webhook back to the gateway. To include the MCP server, start it with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`. Every service speaks plain OTLP and W3C `traceparent`, so any OpenTelemetry backend works ([ADR 0010](docs/adr/0010-tracing-without-the-sdk.md)). The gateway's Prometheus metrics are on `PIEGEN_METRICS_ADDR` (`:9464` in compose), a port of their own.
+
 The `Makefile` wraps these (`make test`, `make up`, `make help`). On Windows, run `make` from Git Bash or WSL, or copy the commands above into PowerShell.
 
 ## Performance
@@ -156,7 +160,7 @@ docs/           design, ADRs, diagrams
 | E | Approvals and undo | 28-32 | done |
 | F | MCP server, demo agent, red team | 33-38 | 33-35, 37 done |
 | G | Dashboard | 39-43 | 40-43 done; 39 built, live once deployed |
-| H | Proving it: tracing, load, security | 44-47 | |
+| H | Proving it: tracing, load, security | 44-47 | 44 done |
 | I | Ship: hosted demo, README, video | 48-51 | |
 | J | Razorpay test-mode rail | 52-53 | |
 

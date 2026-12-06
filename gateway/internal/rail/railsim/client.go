@@ -14,6 +14,7 @@ import (
 
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/rail"
+	"github.com/shivemn/piegen/gateway/internal/tracing"
 )
 
 // Client calls the simulator.
@@ -146,10 +147,14 @@ func (c *Client) refund(ctx context.Context, method, path string, body []byte) (
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body []byte, out any) error {
+	ctx, span := tracing.Child(ctx, method+" railsim "+path, tracing.Client)
+	defer span.End()
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, bytes.NewReader(body))
 	if err != nil {
+		span.Fail(err)
 		return err
 	}
+	tracing.Inject(ctx, req.Header)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -159,9 +164,14 @@ func (c *Client) call(ctx context.Context, method, path string, body []byte, out
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
+		span.Fail(err)
 		return fmt.Errorf("railsim %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
+	span.Set("http.response.status_code", resp.StatusCode)
+	if resp.StatusCode >= 500 {
+		span.Fail(fmt.Errorf("railsim answered %d", resp.StatusCode))
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return err
