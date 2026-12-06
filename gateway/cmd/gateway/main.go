@@ -179,6 +179,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			Budgets:       budgets,
 			Users:         store.Users{DB: conn},
 			Stream:        hub,
+			Lists:         store.Lists{DB: conn},
 			DashboardOrigins: splitList(envOr("PIEGEN_DASHBOARD_ORIGINS",
 				"http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173")),
 		}

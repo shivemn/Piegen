@@ -151,6 +151,8 @@ Agents talk to the MCP server; the MCP server, the dashboard and the simulator t
 | `GET /v1/mandates/{id}/budget` | MCP server | Spent, held and remaining on one of the agent's mandates |
 | `POST /v1/mandates` | Dashboard (user) | Create and sign a mandate |
 | `POST /v1/mandates/{id}/revoke` | Dashboard | End a mandate early |
+| `GET /v1/mandates`, `GET /v1/agents` | Dashboard | The user's mandates (latest versions, with spent, held and remaining) and agents |
+| `GET /v1/mandates/{id}/payments` | Dashboard | Payments under one of the user's mandates, oldest first, for the burn-down |
 | `POST /v1/approvals/{id}` | Dashboard approval page | Approve or deny a parked payment |
 | `POST /v1/intents/{id}/undo` | Dashboard | Run the reversal plan |
 | `POST /v1/agents/{id}/contain` | Dashboard | Kill switch |
@@ -384,7 +386,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 
 - [ ] **39. SvelteKit shell** (MVP): layout, single-user sign-in with a token, API client. Done when it is deployed as a static build.
 - [x] **40. Live feed** (MVP): SSE stream of decisions with verdict, reasons and latency. Done when a decision appears on screen within 250 ms.
-- [ ] **41. Mandates and agents** (MVP): mandate builder, agent pages with budget burn-down. Done when a mandate can be created and signed from the UI.
+- [x] **41. Mandates and agents** (MVP): mandate builder, agent pages with budget burn-down. Done when a mandate can be created and signed from the UI.
 - [ ] **42. Approvals, undo and contain** (MVP): approval inbox, Undo button on receipts, kill switch with a confirm step. Done when each action works from the UI.
 - [ ] **43. Ledger explorer**: browse the chain, verify button, receipt download. Done when a tampered row is shown as broken.
 

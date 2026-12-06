@@ -119,3 +119,24 @@ func (s Intents) Recent(ctx context.Context, agentID, exceptIntentID string, sin
 	}
 	return out, rows.Err()
 }
+
+// ForMandate lists the payments made under one of the user's mandates,
+// oldest first (at most limit, the latest ones).
+func (s Intents) ForMandate(ctx context.Context, userID, mandateID string, limit int) ([]intents.Record, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT * FROM (SELECT `+intentColumns+` FROM payment_intents
+		WHERE mandate_id = $1 AND EXISTS (SELECT 1 FROM mandates m WHERE m.id = $1 AND m.user_id = $2)
+		ORDER BY created_at DESC LIMIT $3) p ORDER BY created_at`, mandateID, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []intents.Record
+	for rows.Next() {
+		rec, _, err := scanIntent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}

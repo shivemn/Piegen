@@ -48,6 +48,8 @@ type Deps struct {
 	Users interface {
 		Name(ctx context.Context, userID string) (string, error)
 	}
+	// Lists, if set, serve the dashboard's lists of mandates, agents and payments.
+	Lists Lists
 	// Stream, if set, serves GET /v1/stream: the user's events, live.
 	Stream *stream.Hub
 	// DashboardOrigins may call the API from a browser (CORS), e.g.
@@ -74,6 +76,13 @@ type Ledger interface {
 type AgentAdmin interface {
 	Reinstate(ctx context.Context, userID, agentID string) (bool, error)
 	ResetFatigue(ctx context.Context, agentID string) error
+}
+
+// Lists reads what a user owns, for the dashboard.
+type Lists interface {
+	MandatesFor(ctx context.Context, userID string) ([]domain.Mandate, error)
+	AgentsFor(ctx context.Context, userID string) ([]domain.Agent, error)
+	PaymentsUnder(ctx context.Context, userID, mandateID string, limit int) ([]intents.Record, error)
 }
 
 // AgentMandates reads mandates for the agent they were granted to.
@@ -117,6 +126,9 @@ type Decider interface {
 //	POST /v1/users/me/pin             user  set the step-up PIN ({"pin"}, plus {"current_pin"} to change it)
 //	POST /v1/agents/{id}/reinstate    user  make a suspended agent active again
 //	GET  /v1/users/me                 user  who the signed-in user is
+//	GET  /v1/mandates                 user  the user's mandates (latest versions) with what is left of each
+//	GET  /v1/agents                   user  the user's agents
+//	GET  /v1/mandates/{id}/payments   user  payments under one of the user's mandates, oldest first
 //	GET  /v1/stream                   user  the user's events as Server-Sent Events (Last-Event-ID resumes)
 //	POST /v1/intents/{id}/undo        user  refund a settled payment (200 reversed, 202 still reversing)
 //	POST /v1/agents/{id}/contain      user  kill switch: revoke, cancel approvals, reverse payments
@@ -422,6 +434,58 @@ func Handler(d Deps) http.Handler {
 			writeJSON(w, http.StatusOK, sum)
 		}))
 	}
+	if d.Lists != nil {
+		mux.Handle("GET /v1/mandates", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			ms, err := d.Lists.MandatesFor(r.Context(), p.ID)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := []MandateSummary{}
+			now := time.Now()
+			for _, m := range ms {
+				j := MandateSummary{MandateJSON: toJSON(m), Usable: m.Usable(now)}
+				j.Signature = ""
+				if d.Budgets != nil {
+					spent, held, err := d.Budgets.State(r.Context(), m.ID)
+					if err == nil {
+						j.SpentPaise, j.HeldPaise = int64(spent), int64(held)
+						j.RemainingPaise = max(0, int64(m.TotalCap-spent-held))
+					}
+				}
+				out = append(out, j)
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"mandates": out})
+		}))
+		mux.Handle("GET /v1/agents", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			as, err := d.Lists.AgentsFor(r.Context(), p.ID)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := []AgentJSON{}
+			for _, a := range as {
+				out = append(out, AgentJSON{ID: a.ID, Name: a.Name, Status: string(a.Status), CreatedAt: a.CreatedAt.UTC(),
+					PublicKey: base64.StdEncoding.EncodeToString(a.PublicKey)})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"agents": out})
+		}))
+		mux.Handle("GET /v1/mandates/{id}/payments", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			recs, err := d.Lists.PaymentsUnder(r.Context(), p.ID, r.PathValue("id"), 500)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			out := []IntentJSON{}
+			for _, rec := range recs {
+				out = append(out, intentToJSON(rec))
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"payments": out})
+		}))
+	}
 	if d.Stream != nil {
 		mux.Handle("GET /v1/stream", user(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := auth.FromContext(r.Context())
@@ -719,6 +783,24 @@ type ApprovalJSON struct {
 	ExpiresAt   time.Time  `json:"expires_at"`
 	DecidedAt   *time.Time `json:"decided_at,omitempty"`
 	DecidedVia  string     `json:"decided_via,omitempty"`
+}
+
+// MandateSummary is a mandate in the user's list, with what is left of it.
+type MandateSummary struct {
+	MandateJSON
+	Usable         bool  `json:"usable"`
+	SpentPaise     int64 `json:"spent_paise"`
+	HeldPaise      int64 `json:"held_paise"`
+	RemainingPaise int64 `json:"remaining_paise"`
+}
+
+// AgentJSON is one of the user's agents.
+type AgentJSON struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	PublicKey string    `json:"public_key"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // BudgetJSON is what is left of a mandate. Remaining counts held money as

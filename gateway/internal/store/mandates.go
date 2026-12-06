@@ -82,6 +82,25 @@ func (s Mandates) ForAgent(ctx context.Context, agentID string) ([]domain.Mandat
 	return out, rows.Err()
 }
 
+// ForUser returns the latest version of each of the user's mandates, newest first.
+func (s Mandates) ForUser(ctx context.Context, userID string) ([]domain.Mandate, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT * FROM (SELECT DISTINCT ON (id) `+mandateColumns+` FROM mandates
+		WHERE user_id = $1 ORDER BY id, version DESC) m ORDER BY valid_from DESC, id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Mandate
+	for rows.Next() {
+		m, err := scanMandate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 func scanMandate(row interface{ Scan(...any) error }) (domain.Mandate, error) {
 	var m domain.Mandate
 	var payees, cats, status string

@@ -217,3 +217,19 @@ func TestRevoke(t *testing.T) {
 		t.Fatalf("another user reading: %v", err)
 	}
 }
+
+// The dashboard builds these bytes itself, in the browser, so the user signs
+// what they see; dashboard/src/lib/mandate.test.ts pins the same vector.
+func TestSigningBytesVectorMatchesTheDashboard(t *testing.T) {
+	m := domain.Mandate{ID: "man_weekly", Version: 2, AgentID: "agt_shopper", Purpose: "Milk & eggs <weekly> \u2028 ₹ \"quoted\"",
+		TotalCap: 200000, PerTxnCap: 80000, ApprovalThreshold: 50000,
+		AllowedPayees: []string{"Grocer@OKAXIS", "dairy@ybl"}, AllowedCategories: []string{"pharmacy", "groceries"},
+		ValidFrom: time.Unix(1764720000, 0).UTC(), ValidUntil: time.Unix(1765324800, 0).UTC()}
+	const want = `{"kind":"piegen.mandate.v1","id":"man_weekly","version":2,"user":"usr_demo","agent":"agt_shopper",` +
+		`"purpose":"Milk \u0026 eggs \u003cweekly\u003e \u2028 ₹ \"quoted\"","total_paise":200000,"per_txn_paise":80000,` +
+		`"approval_paise":50000,"payees":["dairy@ybl","grocer@okaxis"],"categories":["groceries","pharmacy"],` +
+		`"valid_from":1764720000,"valid_until":1765324800}`
+	if got := string(SigningBytes("usr_demo", m)); got != want {
+		t.Fatalf("signing bytes\n got %s\nwant %s", got, want)
+	}
+}

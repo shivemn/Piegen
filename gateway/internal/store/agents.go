@@ -65,3 +65,25 @@ func (s Agents) Owner(ctx context.Context, agentID string) (string, error) {
 	}
 	return userID, err
 }
+
+// ForUser lists the user's agents, oldest first.
+func (s Agents) ForUser(ctx context.Context, userID string) ([]domain.Agent, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, user_id, name, public_key, status, created_at FROM agents
+		WHERE user_id = $1 ORDER BY created_at, id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Agent
+	for rows.Next() {
+		var a domain.Agent
+		var status string
+		var key []byte
+		if err := rows.Scan(&a.ID, &a.UserID, &a.Name, &key, &status, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		a.PublicKey, a.Status = key, domain.AgentStatus(status)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

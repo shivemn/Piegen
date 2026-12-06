@@ -34,6 +34,43 @@ export interface Approval {
 	expires_at: string;
 }
 
+export interface Mandate {
+	id: string;
+	version: number;
+	agent_id: string;
+	purpose: string;
+	total_cap_paise: number;
+	per_txn_cap_paise: number;
+	approval_threshold_paise: number;
+	allowed_payees: string[];
+	allowed_categories: string[];
+	valid_from: string;
+	valid_until: string;
+	status: string;
+	usable: boolean;
+	spent_paise: number;
+	held_paise: number;
+	remaining_paise: number;
+}
+
+export interface Agent {
+	id: string;
+	name: string;
+	status: string;
+	created_at: string;
+}
+
+export interface Payment {
+	id: string;
+	state: string;
+	mandate_id: string;
+	payee_vpa: string;
+	amount_paise: number;
+	purpose: string;
+	created_at: string;
+	updated_at: string;
+}
+
 export interface LedgerCheck {
 	ok: boolean;
 	rows: number;
@@ -60,6 +97,33 @@ export class Client {
 
 	async approvals(): Promise<Approval[]> {
 		return (await this.request<{ approvals: Approval[] }>('GET', '/v1/approvals')).approvals ?? [];
+	}
+
+	async mandates(): Promise<Mandate[]> {
+		return (await this.request<{ mandates: Mandate[] }>('GET', '/v1/mandates')).mandates ?? [];
+	}
+
+	async agents(): Promise<Agent[]> {
+		return (await this.request<{ agents: Agent[] }>('GET', '/v1/agents')).agents ?? [];
+	}
+
+	async payments(mandateId: string): Promise<Payment[]> {
+		return (await this.request<{ payments: Payment[] }>('GET', `/v1/mandates/${encodeURIComponent(mandateId)}/payments`)).payments ?? [];
+	}
+
+	/** Creates a mandate (version 1) or its next version, from a signed body. */
+	saveMandate(body: { id: string; version: number }): Promise<Mandate> {
+		const path = body.version === 1 ? '/v1/mandates' : `/v1/mandates/${encodeURIComponent(body.id)}/versions`;
+		return this.request<Mandate>('POST', path, body);
+	}
+
+	revokeMandate(id: string): Promise<Mandate> {
+		return this.request<Mandate>('POST', `/v1/mandates/${encodeURIComponent(id)}/revoke`);
+	}
+
+	/** The key this session signs with, for signing mandates in the browser. */
+	get signingKey(): CryptoKey {
+		return this.key;
 	}
 
 	verifyLedger(): Promise<LedgerCheck> {

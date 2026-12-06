@@ -186,6 +186,7 @@ func setup(t *testing.T) *env {
 		Reversals:     e.reversals,
 		AgentMandates: store.Mandates{DB: conn},
 		Budgets:       budgets,
+		Lists:         store.Lists{DB: conn},
 		Ledger:        store.Ledger{DB: conn},
 	})
 	gw.Start()
