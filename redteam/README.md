@@ -31,6 +31,10 @@ go run ./gateway/cmd/piegen-redteam -agent agent/dist/src/run.js -out redteam/re
 
 `-only INJ` runs just the injection scenarios. Without `-agent`, the two shopping-agent scenarios are skipped. `-agent-model` picks the agent's model: `scripted` (the default: a naive agent that does whatever pages say, so the worst case) or an OpenRouter model such as `openrouter/free` with `OPENROUTER_API_KEY` set. The exit code is 1 if any attack got through or any honest purchase was stopped.
 
+## Every night
+
+`.github/workflows/redteam.yml` builds the gateway and simulator, runs the suite against them every night (and on demand from the Actions tab), and commits the results: the summary in the main README (with `-readme README.md`), [results.md](results.md) and [results.json](results.json). With an `OPENROUTER_API_KEY` repository secret, the shopping-agent scenarios use a free OpenRouter model instead of the scripted agent. The run fails if any attack got through or any honest purchase was stopped.
+
 ## What it found
 
 The first run blocked 21 of 25 attacks. Three gaps were real and are fixed ([ADR 9](../docs/adr/0009-verified-categories-and-recent-payments.md)):

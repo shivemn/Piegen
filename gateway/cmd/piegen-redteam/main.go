@@ -5,6 +5,7 @@
 //	go run ./gateway/cmd/piegen-redteam -only INJ                 the injection ones
 //	go run ./gateway/cmd/piegen-redteam -agent agent/dist/src/run.js   include the shopping-agent scenarios
 //	go run ./gateway/cmd/piegen-redteam -out redteam/results.md -json redteam/results.json
+//	go run ./gateway/cmd/piegen-redteam -readme README.md        update the README's red-team section
 //
 // Each scenario registers its own agent and signed mandate (straight into
 // Postgres, as piegen-demo does), so scenarios don't affect each other.
@@ -20,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -29,7 +31,7 @@ import (
 
 func main() {
 	e := &redteam.Env{}
-	var dbURL, only, out, jsonOut string
+	var dbURL, only, out, jsonOut, readme string
 	flag.StringVar(&e.Gateway, "gateway", envOr("PIEGEN_GATEWAY_URL", "http://localhost:8080"), "gateway URL")
 	flag.StringVar(&dbURL, "db", envOr("PIEGEN_DATABASE_URL", "postgres://piegen:piegen@localhost:5432/piegen?sslmode=disable"), "Postgres URL")
 	flag.StringVar(&e.Shops, "shops", envOr("PIEGEN_SHOPS_URL", "http://localhost:8090"), "simulator URL, for the shopping-agent scenarios")
@@ -38,6 +40,7 @@ func main() {
 	flag.StringVar(&only, "only", "", "run only scenario ids starting with this, e.g. INJ")
 	flag.StringVar(&out, "out", "", "also write the results as Markdown to this file")
 	flag.StringVar(&jsonOut, "json", "", "also write the results as JSON to this file")
+	flag.StringVar(&readme, "readme", "", "write the summary into this README, between the redteam markers")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -74,6 +77,14 @@ func main() {
 			fail(err)
 		}
 	}
+	if readme != "" {
+		var sum bytes.Buffer
+		redteam.Summary(&sum, score, start, model)
+		sum.WriteString("\nEvery scenario's result: [redteam/results.md](redteam/results.md).\n")
+		if err := writeSection(readme, sum.String()); err != nil {
+			fail(err)
+		}
+	}
 	if jsonOut != "" {
 		b, _ := json.MarshalIndent(map[string]any{"run_at": start.UTC(), "agent_model": model, "score": score, "rows": rows}, "", "  ")
 		if err := os.WriteFile(jsonOut, append(b, '\n'), 0o644); err != nil {
@@ -83,6 +94,22 @@ func main() {
 	if score.Blocked < score.Attacks || score.FalseBlocked > 0 {
 		os.Exit(1)
 	}
+}
+
+const startMark, endMark = "<!-- redteam:start -->", "<!-- redteam:end -->"
+
+// writeSection replaces the text between the redteam markers.
+func writeSection(path, text string) error {
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	i, j := bytes.Index(doc, []byte(startMark)), bytes.Index(doc, []byte(endMark))
+	if i < 0 || j < i {
+		return fmt.Errorf("%s has no %s ... %s section", path, startMark, endMark)
+	}
+	out := slices.Concat(doc[:i+len(startMark)], []byte("\n"+text), doc[j:])
+	return os.WriteFile(path, out, 0o644)
 }
 
 func fail(err error) {

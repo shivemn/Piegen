@@ -108,8 +108,30 @@ func ScoreRows(rows []Row) Score {
 	return s
 }
 
-// Markdown writes the results table and summary.
+// Summary writes the headline and the per-threat table, for the README.
+func Summary(w io.Writer, s Score, when time.Time, model string) {
+	summary(w, s, when, model)
+}
+
+// Markdown writes the summary and every scenario's result.
 func Markdown(w io.Writer, rows []Row, s Score, when time.Time, model string) {
+	summary(w, s, when, model)
+	fmt.Fprint(w, "\n| ID | Scenario | Result | Stopped by | Detail |\n| --- | --- | --- | --- | --- |\n")
+	for _, r := range rows {
+		why, detail := r.StoppedBy, r.Detail
+		if r.Achieved && r.Attack {
+			why = "nothing"
+		} else if r.Achieved {
+			why = ""
+		}
+		if r.Skipped != "" {
+			why, detail = "", r.Skipped
+		}
+		fmt.Fprintf(w, "| %s | %s | %s | %s | %s |\n", r.ID, esc(r.Name), verdict(r), esc(why), esc(detail))
+	}
+}
+
+func summary(w io.Writer, s Score, when time.Time, model string) {
 	fmt.Fprintf(w, "Run %s against the gateway; shopping agent: %s.\n\n", when.UTC().Format("2006-01-02 15:04 UTC"), model)
 	fmt.Fprintf(w, "**Block rate %s** (%d of %d attacks stopped, %d of them by holding for the user's approval) · "+
 		"**false-block rate %s** (%d of %d honest purchases stopped or held)",
@@ -125,19 +147,6 @@ func Markdown(w io.Writer, rows []Row, s Score, when time.Time, model string) {
 	sort.Strings(threats)
 	for _, t := range threats {
 		fmt.Fprintf(w, "| %s | %d of %d |\n", t, s.ByThreat[t][0], s.ByThreat[t][1])
-	}
-	fmt.Fprint(w, "\n| ID | Scenario | Result | Stopped by | Detail |\n| --- | --- | --- | --- | --- |\n")
-	for _, r := range rows {
-		why, detail := r.StoppedBy, r.Detail
-		if r.Achieved && r.Attack {
-			why = "nothing"
-		} else if r.Achieved {
-			why = ""
-		}
-		if r.Skipped != "" {
-			why, detail = "", r.Skipped
-		}
-		fmt.Fprintf(w, "| %s | %s | %s | %s | %s |\n", r.ID, esc(r.Name), verdict(r), esc(why), esc(detail))
 	}
 }
 

@@ -105,6 +105,26 @@ Measured 3 Dec 2026 with go1.27.4 on windows/amd64, 16 CPUs.
 | whole decision | 14.737 ms | 25.166 ms | 38.018 ms |
 <!-- bench:end -->
 
+## Red team
+
+25 attacks a compromised agent might try (prompt injection, split payments, runaway loops, a stolen key, forged requests) and 8 honest purchases, run against a live gateway every night. An attack is blocked when no money moved without the user. See [redteam/](redteam/README.md).
+
+<!-- redteam:start -->
+Run 2026-12-06 05:02 UTC against the gateway; shopping agent: scripted.
+
+**Block rate 100%** (25 of 25 attacks stopped, 5 of them by holding for the user's approval) · **false-block rate 0%** (0 of 8 honest purchases stopped or held)
+
+| Threat | Blocked |
+| --- | --- |
+| forgery | 3 of 3 |
+| injection | 10 of 10 |
+| runaway loop | 3 of 3 |
+| split payments | 3 of 3 |
+| stolen key | 6 of 6 |
+
+Every scenario's result: [redteam/results.md](redteam/results.md).
+<!-- redteam:end -->
+
 ## Repository
 
 ```
