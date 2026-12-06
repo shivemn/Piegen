@@ -155,7 +155,7 @@ docs/           design, ADRs, diagrams
 | D | Risk scoring | 23-27 | done |
 | E | Approvals and undo | 28-32 | done |
 | F | MCP server, demo agent, red team | 33-38 | 33-35, 37 done |
-| G | Dashboard | 39-43 | |
+| G | Dashboard | 39-43 | 40 done; 39 built, live once deployed |
 | H | Proving it: tracing, load, security | 44-47 | |
 | I | Ship: hosted demo, README, video | 48-51 | |
 | J | Razorpay test-mode rail | 52-53 | |

@@ -66,6 +66,17 @@ export class Client {
 		return this.request<LedgerCheck>('GET', '/v1/ledger/verify');
 	}
 
+	/** Opens the user's event stream (signed); lastId resumes after an event. */
+	async stream(lastId: string, signal: AbortSignal, recent = 50): Promise<Response> {
+		const path = lastId ? '/v1/stream' : `/v1/stream?recent=${recent}`;
+		const headers: Record<string, string> = {
+			...(await sign({ method: 'GET', requestURI: path, keyId: this.userId, key: this.key })),
+			Accept: 'text/event-stream'
+		};
+		if (lastId) headers['Last-Event-ID'] = lastId;
+		return this.doFetch(this.base + path, { headers, signal, cache: 'no-store' });
+	}
+
 	async request<T>(method: string, path: string, body?: unknown): Promise<T> {
 		const raw = body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(body));
 		const headers: Record<string, string> = {

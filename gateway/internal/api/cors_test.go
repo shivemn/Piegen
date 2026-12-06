@@ -26,7 +26,7 @@ func TestCORS(t *testing.T) {
 	pre := do(http.MethodOptions, "https://piegen.pages.dev", map[string]string{
 		"Access-Control-Request-Method": "POST", "Access-Control-Request-Private-Network": "true"})
 	if pre.Code != http.StatusNoContent || pre.Header().Get("Access-Control-Allow-Origin") != "https://piegen.pages.dev" ||
-		pre.Header().Get("Access-Control-Allow-Headers") != "Content-Type, Piegen-Key-Id, Piegen-Timestamp, Piegen-Nonce, Piegen-Signature" ||
+		pre.Header().Get("Access-Control-Allow-Headers") != "Content-Type, Last-Event-ID, Piegen-Key-Id, Piegen-Timestamp, Piegen-Nonce, Piegen-Signature" ||
 		pre.Header().Get("Access-Control-Allow-Private-Network") != "true" {
 		t.Fatalf("preflight: %d %v", pre.Code, pre.Header())
 	}

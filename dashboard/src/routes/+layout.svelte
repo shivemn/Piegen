@@ -2,12 +2,22 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import SignIn from '#lib/components/SignIn.svelte';
+	import { feed } from '#lib/feed.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
-	onMount(() => session.restore());
+	onMount(() => {
+		session.restore();
+		return () => feed.stop();
+	});
+	// The feed runs while someone is signed in, whichever page is open.
+	$effect(() => {
+		const c = session.client;
+		if (c) feed.start(c);
+		else feed.stop();
+	});
 
 	const nav = [
 		{ href: '/', label: 'Live feed' },
@@ -47,6 +57,9 @@
 								class="block rounded-md px-3 py-2 whitespace-nowrap text-paper/75 hover:bg-ink-soft hover:text-paper
 								aria-[current=page]:bg-paper aria-[current=page]:font-semibold aria-[current=page]:text-ink">
 								{item.label}
+								{#if item.href === '/approvals' && feed.waiting > 0}
+									<span class="ml-1 rounded-full bg-ask px-1.5 text-xs font-semibold text-white">{feed.waiting}</span>
+								{/if}
 							</a>
 						</li>
 					{/each}

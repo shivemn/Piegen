@@ -155,7 +155,7 @@ Agents talk to the MCP server; the MCP server, the dashboard and the simulator t
 | `POST /v1/intents/{id}/undo` | Dashboard | Run the reversal plan |
 | `POST /v1/agents/{id}/contain` | Dashboard | Kill switch |
 | `GET /v1/ledger/verify` | Anyone | Recompute the hash chain and report the first break |
-| `GET /v1/stream` | Dashboard | Server-Sent Events feed |
+| `GET /v1/stream` | Dashboard | Server-Sent Events feed: the user's events from the outbox, live (Postgres LISTEN/NOTIFY), resumable with `Last-Event-ID` |
 | `POST /v1/rail/webhooks` | UPI simulator | Payment and refund status updates |
 
 **UPI simulator API**
@@ -383,7 +383,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 ### Phase G: Dashboard (5 tasks)
 
 - [ ] **39. SvelteKit shell** (MVP): layout, single-user sign-in with a token, API client. Done when it is deployed as a static build.
-- [ ] **40. Live feed** (MVP): SSE stream of decisions with verdict, reasons and latency. Done when a decision appears on screen within 250 ms.
+- [x] **40. Live feed** (MVP): SSE stream of decisions with verdict, reasons and latency. Done when a decision appears on screen within 250 ms.
 - [ ] **41. Mandates and agents** (MVP): mandate builder, agent pages with budget burn-down. Done when a mandate can be created and signed from the UI.
 - [ ] **42. Approvals, undo and contain** (MVP): approval inbox, Undo button on receipts, kill switch with a confirm step. Done when each action works from the UI.
 - [ ] **43. Ledger explorer**: browse the chain, verify button, receipt download. Done when a tampered row is shown as broken.

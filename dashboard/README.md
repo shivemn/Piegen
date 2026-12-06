@@ -8,6 +8,10 @@ There are no passwords or cookies. You sign in with your user ID and your key (t
 
 The gateway lets the dashboard's origin call it (CORS): set `PIEGEN_DASHBOARD_ORIGINS` on the gateway to where the dashboard is served (the local dev and preview servers are allowed by default). The page's Content Security Policy only runs the app's own scripts.
 
+## The live feed
+
+The feed reads `GET /v1/stream`, the gateway's Server-Sent Events, over `fetch` rather than `EventSource`, so the connection is signed like every other request. The gateway takes events from its outbox table as each transaction commits (Postgres `LISTEN`/`NOTIFY`), sends each user only their own, and replays what a reconnecting browser missed after `Last-Event-ID`. A new page starts with the last 50 events (`?recent=50`). Each live decision shows how long the gateway took and how soon it reached the screen: a few milliseconds on one machine, against a target of 250.
+
 ## Run it
 
 ```sh

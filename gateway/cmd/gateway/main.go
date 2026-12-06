@@ -68,6 +68,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/server"
 	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
+	"github.com/shivemn/piegen/gateway/internal/stream"
 	"github.com/shivemn/piegen/gateway/internal/web"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
@@ -160,6 +161,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 			Fatigue: guard, Log: log,
 			History: store.Intents{DB: conn}, RecentWindow: recentWindow,
 		}
+		hub := &stream.Hub{DB: conn, Owners: store.Agents{DB: conn}, Log: log}
+		go func() {
+			if err := hub.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Error("event stream stopped", "err", err)
+			}
+		}()
 		deps := api.Deps{
 			Verifier: &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
 			Mandates: &mandates.Service{Store: store.Mandates{DB: conn}},
@@ -171,6 +178,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			AgentMandates: store.Mandates{DB: conn},
 			Budgets:       budgets,
 			Users:         store.Users{DB: conn},
+			Stream:        hub,
 			DashboardOrigins: splitList(envOr("PIEGEN_DASHBOARD_ORIGINS",
 				"http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173")),
 		}

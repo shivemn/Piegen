@@ -26,6 +26,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/reversal"
 	"github.com/shivemn/piegen/gateway/internal/stepup"
 	"github.com/shivemn/piegen/gateway/internal/store"
+	"github.com/shivemn/piegen/gateway/internal/stream"
 	"github.com/shivemn/piegen/gateway/internal/webpush"
 )
 
@@ -47,6 +48,8 @@ type Deps struct {
 	Users interface {
 		Name(ctx context.Context, userID string) (string, error)
 	}
+	// Stream, if set, serves GET /v1/stream: the user's events, live.
+	Stream *stream.Hub
 	// DashboardOrigins may call the API from a browser (CORS), e.g.
 	// https://piegen.pages.dev. Empty: no cross-origin access.
 	DashboardOrigins []string
@@ -114,6 +117,7 @@ type Decider interface {
 //	POST /v1/users/me/pin             user  set the step-up PIN ({"pin"}, plus {"current_pin"} to change it)
 //	POST /v1/agents/{id}/reinstate    user  make a suspended agent active again
 //	GET  /v1/users/me                 user  who the signed-in user is
+//	GET  /v1/stream                   user  the user's events as Server-Sent Events (Last-Event-ID resumes)
 //	POST /v1/intents/{id}/undo        user  refund a settled payment (200 reversed, 202 still reversing)
 //	POST /v1/agents/{id}/contain      user  kill switch: revoke, cancel approvals, reverse payments
 //	POST /v1/push/pairings            user  a one-time link that subscribes a browser to approval requests
@@ -418,6 +422,12 @@ func Handler(d Deps) http.Handler {
 			writeJSON(w, http.StatusOK, sum)
 		}))
 	}
+	if d.Stream != nil {
+		mux.Handle("GET /v1/stream", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			d.Stream.Serve(w, r, p.ID)
+		}))
+	}
 	if d.Users != nil {
 		mux.Handle("GET /v1/users/me", user(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := auth.FromContext(r.Context())
@@ -601,7 +611,7 @@ func cors(origins []string, next http.Handler) http.Handler {
 		h.Set("Access-Control-Expose-Headers", "Retry-After")
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
-			h.Set("Access-Control-Allow-Headers", "Content-Type, "+strings.Join(auth.SignatureHeaders, ", "))
+			h.Set("Access-Control-Allow-Headers", "Content-Type, Last-Event-ID, "+strings.Join(auth.SignatureHeaders, ", "))
 			h.Set("Access-Control-Max-Age", "600")
 			if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				// A hosted dashboard calling a gateway on the user's own machine.

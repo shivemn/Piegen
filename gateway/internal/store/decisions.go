@@ -110,7 +110,8 @@ func (s Decisions) Record(ctx context.Context, rec intents.Record, d domain.Deci
 	if err := outbox.Enqueue(ctx, tx, "piegen.intent.decided", map[string]any{
 		"intent_id": d.IntentID, "agent_id": rec.AgentID, "mandate_id": rec.MandateID,
 		"verdict": d.Verdict, "reasons": reasonStrings(d.Reasons), "risk_score": d.RiskScore,
-		"amount_paise": int64(rec.Amount), "state": next,
+		"amount_paise": int64(rec.Amount), "state": next, "payee_vpa": rec.PayeeVPA, "purpose": rec.Purpose,
+		"decided_at": d.DecidedAt.UTC().Format(time.RFC3339Nano), "latency_ms": float64(d.Latency.Microseconds()) / 1000,
 	}); err != nil {
 		return intents.Record{}, domain.Decision{}, false, err
 	}
