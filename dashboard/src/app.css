@@ -1,0 +1,57 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/anek-latin/standard.css';
+
+@theme {
+	--color-ink: #1c2140;
+	--color-ink-soft: #2c3258;
+	--color-paper: #eef1f5;
+	--color-line: #d9dee7;
+	--color-slate: #5b637a;
+	--color-allow: #0f6b4f;
+	--color-ask: #b86e00;
+	--color-deny: #b3261e;
+	--font-sans: 'Anek Latin Variable', system-ui, sans-serif;
+}
+
+@layer base {
+	html {
+		font-family: var(--font-sans);
+		color: var(--color-ink);
+		background: var(--color-paper);
+		font-size: 17px;
+		-webkit-font-smoothing: antialiased;
+	}
+	:focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 2px;
+	}
+	.on-ink :focus-visible {
+		outline-color: var(--color-paper);
+	}
+}
+
+/* Money is the loudest thing on screen: heavy, condensed, figures aligned. */
+@utility amount {
+	font-weight: 700;
+	font-stretch: 75%;
+	font-variant-numeric: tabular-nums lining-nums;
+	letter-spacing: -0.01em;
+	line-height: 1;
+}
+
+/* Page titles share the condensed width, a step lighter. */
+@utility title {
+	font-weight: 650;
+	font-stretch: 80%;
+	line-height: 1.05;
+	letter-spacing: -0.015em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+		transition: none !important;
+	}
+}

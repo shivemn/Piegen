@@ -1,0 +1,6 @@
+# Cloudflare Pages response headers (the CSP itself is a meta tag the build writes).
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

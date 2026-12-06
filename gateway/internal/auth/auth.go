@@ -31,6 +31,9 @@ const (
 	DefaultSkew = 5 * time.Minute
 )
 
+// SignatureHeaders are the headers a signed request carries.
+var SignatureHeaders = []string{HeaderKeyID, HeaderTimestamp, HeaderNonce, HeaderSignature}
+
 // Kind says who signed a request.
 type Kind string
 

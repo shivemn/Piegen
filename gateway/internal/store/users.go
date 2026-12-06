@@ -51,3 +51,11 @@ func (s Users) Succeeded(ctx context.Context, userID string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE users SET pin_failures = 0 WHERE id = $1 AND pin_failures <> 0`, userID)
 	return err
 }
+
+// Name returns the user's display name. (A signed request has already
+// shown the user exists.)
+func (s Users) Name(ctx context.Context, userID string) (string, error) {
+	var name string
+	err := s.DB.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, userID).Scan(&name)
+	return name, err
+}

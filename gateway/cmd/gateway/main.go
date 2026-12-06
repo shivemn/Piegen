@@ -19,6 +19,7 @@
 //	PIEGEN_APPROVALS_PER_HOUR  approval requests one agent may make in an hour before it is suspended (default 5)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
+//	PIEGEN_DASHBOARD_ORIGINS  comma-separated origins the dashboard is served from (default: the local dev and preview servers)
 //	PIEGEN_RECENT_WINDOW  how far back a payment's recent payments count against split payments and loops (default 10m)
 //	PIEGEN_UNDO_WINDOW    how long a payment can be undone after its decision (default 168h, a week)
 //	PIEGEN_DRILL_EVERY    how often the refund drill pays ₹1 to drill@piegen and refunds it (default 168h; "off")
@@ -37,6 +38,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -168,6 +170,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 
 			AgentMandates: store.Mandates{DB: conn},
 			Budgets:       budgets,
+			Users:         store.Users{DB: conn},
+			DashboardOrigins: splitList(envOr("PIEGEN_DASHBOARD_ORIGINS",
+				"http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173")),
 		}
 		if deps.Receipts, err = receiptSigner(log); err != nil {
 			return err
@@ -340,4 +345,15 @@ func openDB(ctx context.Context, url string) (*sql.DB, error) {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// splitList splits a comma-separated setting, dropping blanks.
+func splitList(v string) []string {
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

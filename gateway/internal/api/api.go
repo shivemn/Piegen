@@ -43,10 +43,17 @@ type Deps struct {
 	PINs        *stepup.Service    // optional: lets users set the step-up PIN
 	Agents      AgentAdmin         // optional: lets users reinstate a suspended agent
 	Reversals   *reversal.Service  // optional: undo and the kill switch
-	Push        *push.Service      // optional: approval requests by web push
-	PushKey     []byte             // the VAPID public key browsers subscribe with
-	Receipts    *receipt.Signer    // optional: signs receipts
-	Ledger      Ledger             // optional: receipts' ledger rows and /v1/ledger/verify
+	// Users, if set, answers GET /v1/users/me (the dashboard's sign-in check).
+	Users interface {
+		Name(ctx context.Context, userID string) (string, error)
+	}
+	// DashboardOrigins may call the API from a browser (CORS), e.g.
+	// https://piegen.pages.dev. Empty: no cross-origin access.
+	DashboardOrigins []string
+	Push             *push.Service   // optional: approval requests by web push
+	PushKey          []byte          // the VAPID public key browsers subscribe with
+	Receipts         *receipt.Signer // optional: signs receipts
+	Ledger           Ledger          // optional: receipts' ledger rows and /v1/ledger/verify
 	// AgentMandates and Budgets, both optional, let an agent read its own
 	// mandates and what is left of them.
 	AgentMandates AgentMandates
@@ -106,6 +113,7 @@ type Decider interface {
 //	POST /v1/approvals/{id}/deny      user  refuse it (hold released)
 //	POST /v1/users/me/pin             user  set the step-up PIN ({"pin"}, plus {"current_pin"} to change it)
 //	POST /v1/agents/{id}/reinstate    user  make a suspended agent active again
+//	GET  /v1/users/me                 user  who the signed-in user is
 //	POST /v1/intents/{id}/undo        user  refund a settled payment (200 reversed, 202 still reversing)
 //	POST /v1/agents/{id}/contain      user  kill switch: revoke, cancel approvals, reverse payments
 //	POST /v1/push/pairings            user  a one-time link that subscribes a browser to approval requests
@@ -410,6 +418,17 @@ func Handler(d Deps) http.Handler {
 			writeJSON(w, http.StatusOK, sum)
 		}))
 	}
+	if d.Users != nil {
+		mux.Handle("GET /v1/users/me", user(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := auth.FromContext(r.Context())
+			name, err := d.Users.Name(r.Context(), p.ID)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"id": p.ID, "name": name})
+		}))
+	}
 	if d.PINs != nil {
 		mux.Handle("POST /v1/users/me/pin", user(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := auth.FromContext(r.Context())
@@ -556,7 +575,43 @@ func Handler(d Deps) http.Handler {
 		writeJSON(w, http.StatusOK, toJSON(m))
 	}))
 
-	return mux
+	return cors(d.DashboardOrigins, mux)
+}
+
+// cors lets the dashboard, served from its own origin, call the API. Only
+// the listed origins get the headers; requests are still authenticated by
+// their signatures, never by cookies.
+func cors(origins []string, next http.Handler) http.Handler {
+	if len(origins) == 0 {
+		return next
+	}
+	allowed := map[string]bool{}
+	for _, o := range origins {
+		allowed[strings.TrimRight(o, "/")] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" || !allowed[origin] {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h := w.Header()
+		h.Add("Vary", "Origin")
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Access-Control-Expose-Headers", "Retry-After")
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
+			h.Set("Access-Control-Allow-Headers", "Content-Type, "+strings.Join(auth.SignatureHeaders, ", "))
+			h.Set("Access-Control-Max-Age", "600")
+			if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
+				// A hosted dashboard calling a gateway on the user's own machine.
+				h.Set("Access-Control-Allow-Private-Network", "true")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // MandateJSON is the wire form of a mandate. Money is in paise.
