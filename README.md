@@ -109,6 +109,17 @@ Measured 3 Dec 2026 with go1.27.4 on windows/amd64, 16 CPUs.
 | whole decision | 14.737 ms | 25.166 ms | 38.018 ms |
 <!-- bench:end -->
 
+## The budget can't be overspent
+
+Every hold, settlement, release and refund is one Redis Lua script, so no two payments can both see the same money as free. A property test checks this the hard way ([`proof_test.go`](gateway/internal/budget/proof_test.go)). [rapid](https://github.com/flyingmutant/rapid) generates each case: a cap, a rate limit, and up to eight agents paying under the same mandate at once. Each agent runs its own payments in order, as the gateway does: hold, then settle or release, sometimes a refund, with retries of the same request at any point. A watcher reads the budget the whole time. With the race detector on:
+
+| Property | Interleavings | Result |
+| --- | --- | --- |
+| `spent + held <= cap` at every moment the watcher looked, and spent and held match what the agents did, to the paisa | 10,000 on miniredis, 10,000 on Redis 7 | pass (cap checked about 150,000 times mid-run) |
+| With holds expiring mid-run, the cap is only crossed by money the rail moved after its hold expired, and each such settlement is reported as `settled_without_hold` | 10,000 on miniredis, 10,000 on Redis 7 | pass |
+
+A planted bug that let a hold go one rupee over the cap was caught in the first case and shrunk to a minimal example. To run it: `go test -race -run Proof ./gateway/internal/budget/ -args -rapid.checks=10000`, with `PIEGEN_TEST_REDIS_URL=redis://localhost:6379/15` to include a real Redis or Valkey (that database is flushed).
+
 ## Red team
 
 25 attacks a compromised agent might try (prompt injection, split payments, runaway loops, a stolen key, forged requests) and 8 honest purchases, run against a live gateway every night. An attack is blocked when no money moved without the user. See [redteam/](redteam/README.md).
@@ -160,7 +171,7 @@ docs/           design, ADRs, diagrams
 | E | Approvals and undo | 28-32 | done |
 | F | MCP server, demo agent, red team | 33-38 | 33-35, 37 done |
 | G | Dashboard | 39-43 | 40-43 done; 39 built, live once deployed |
-| H | Proving it: tracing, load, security | 44-47 | 44 done |
+| H | Proving it: tracing, load, security | 44-47 | 44, 45 done |
 | I | Ship: hosted demo, README, video | 48-51 | |
 | J | Razorpay test-mode rail | 52-53 | |
 

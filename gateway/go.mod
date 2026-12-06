@@ -7,6 +7,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/open-policy-agent/opa v1.23.0
 	github.com/redis/go-redis/v9 v9.24.1
+	pgregory.net/rapid v1.2.0
 )
 
 require (
