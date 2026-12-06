@@ -1,0 +1,105 @@
+name: nightly red team
+
+# Runs the red-team suite against a freshly built gateway every night and
+# commits the results (README section, redteam/results.md and .json).
+on:
+  schedule:
+    - cron: "17 21 * * *" # 02:47 IST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: redteam
+  cancel-in-progress: false
+
+jobs:
+  redteam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: piegen
+          POSTGRES_PASSWORD: piegen
+          POSTGRES_DB: piegen
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U piegen -d piegen"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports: ["6379:6379"]
+    env:
+      PIEGEN_DATABASE_URL: postgres://piegen:piegen@localhost:5432/piegen?sslmode=disable
+      PIEGEN_REDIS_URL: redis://localhost:6379/0
+      PIEGEN_WEBHOOK_SECRET: ci-redteam-webhook-secret-0123
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the gateway, simulator and red team
+        run: |
+          mkdir -p bin
+          go build -o bin/gateway ./gateway/cmd/gateway
+          go build -o bin/piegen-redteam ./gateway/cmd/piegen-redteam
+          (cd railsim && go build -o ../bin/railsim ./cmd/railsim)
+
+      - name: Build the MCP server and the shopping agent
+        run: |
+          (cd mcp-server && npm ci && npm run build)
+          (cd agent && npm ci && npm run build)
+
+      - name: Start the simulator and the gateway
+        run: |
+          PIEGEN_RAILSIM_ADDR=127.0.0.1:8090 PIEGEN_RAILSIM_SETTLE_DELAY=100ms \
+            PIEGEN_WEBHOOK_URL=http://127.0.0.1:8080/v1/rail/webhooks \
+            nohup bin/railsim > railsim.log 2>&1 &
+          PIEGEN_GATEWAY_ADDR=127.0.0.1:8080 PIEGEN_RAIL_URL=http://127.0.0.1:8090 PIEGEN_DRILL_EVERY=off \
+            nohup bin/gateway > gateway.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8080/healthz >/dev/null && curl -sf http://127.0.0.1:8090/healthz >/dev/null && exit 0
+            sleep 1
+          done
+          echo "the stack did not come up"; tail -50 gateway.log railsim.log; exit 1
+
+      - name: Run the red team
+        id: run
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          model=scripted
+          if [ -n "$OPENROUTER_API_KEY" ]; then model=openrouter/free; fi
+          set +e
+          bin/piegen-redteam -gateway http://127.0.0.1:8080 -shops http://127.0.0.1:8090 \
+            -agent agent/dist/src/run.js -agent-model "$model" \
+            -out redteam/results.md -json redteam/results.json -readme README.md
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md redteam/results.md redteam/results.json
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "Update red-team results"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Logs
+        if: always()
+        run: tail -100 gateway.log railsim.log || true
+
+      - name: Fail if an attack got through or an honest purchase was stopped
+        if: steps.run.outputs.code != '0'
+        run: |
+          echo "piegen-redteam exited ${{ steps.run.outputs.code }}; see redteam/results.md"
+          exit 1
