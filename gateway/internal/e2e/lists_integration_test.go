@@ -33,10 +33,24 @@ func TestUserLists(t *testing.T) {
 		t.Fatalf("agents: %d %+v", code, as)
 	}
 
-	var ps struct{ Payments []api.IntentJSON }
+	var ps struct{ Payments []api.PaymentJSON }
 	if code := e.as("usr_1", http.MethodGet, "/v1/mandates/man_weekly01/payments", &ps); code != http.StatusOK || len(ps.Payments) != 2 ||
 		ps.Payments[0].ID != paid.ID || ps.Payments[0].State != "settled" || ps.Payments[1].State != "pending_approval" {
 		t.Fatalf("payments: %d %+v", code, ps)
+	}
+	if u := ps.Payments[0].Undo; u == nil || !u.Possible || u.Kind != "refund" || u.ReversibleUntil == nil {
+		t.Fatalf("settled payment's undo: %+v", u)
+	}
+	if u := ps.Payments[1].Undo; u != nil && u.Possible {
+		t.Fatalf("a parked payment offers undo: %+v", u)
+	}
+	// after an undo, it no longer does
+	if code := e.as("usr_1", http.MethodPost, "/v1/intents/"+paid.ID+"/undo", nil); code != http.StatusOK {
+		t.Fatalf("undo: %d", code)
+	}
+	if code := e.as("usr_1", http.MethodGet, "/v1/mandates/man_weekly01/payments", &ps); code != http.StatusOK ||
+		ps.Payments[0].State != "reversed" || ps.Payments[0].Undo == nil || ps.Payments[0].Undo.Possible || ps.Payments[0].Undo.Status != "done" {
+		t.Fatalf("after undo: %d %+v", code, ps.Payments[0])
 	}
 	var theirs struct{ Payments []api.IntentJSON }
 	if code := e.as("usr_2", http.MethodGet, "/v1/mandates/man_weekly01/payments", &theirs); code != http.StatusOK || len(theirs.Payments) != 0 {

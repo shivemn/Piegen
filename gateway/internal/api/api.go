@@ -83,6 +83,7 @@ type Lists interface {
 	MandatesFor(ctx context.Context, userID string) ([]domain.Mandate, error)
 	AgentsFor(ctx context.Context, userID string) ([]domain.Agent, error)
 	PaymentsUnder(ctx context.Context, userID, mandateID string, limit int) ([]intents.Record, error)
+	PlansUnder(ctx context.Context, userID, mandateID string) (map[string]domain.ReversalPlan, error)
 }
 
 // AgentMandates reads mandates for the agent they were granted to.
@@ -479,9 +480,24 @@ func Handler(d Deps) http.Handler {
 				writeErr(w, err)
 				return
 			}
-			out := []IntentJSON{}
+			plans, err := d.Lists.PlansUnder(r.Context(), p.ID, r.PathValue("id"))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			now := time.Now()
+			out := []PaymentJSON{}
 			for _, rec := range recs {
-				out = append(out, intentToJSON(rec))
+				pj := PaymentJSON{IntentJSON: intentToJSON(rec)}
+				if plan, ok := plans[rec.ID]; ok {
+					pj.Undo = &UndoJSON{Kind: string(plan.Kind), Status: string(plan.Status),
+						Possible: rec.State == domain.StateSettled && plan.CanUndo(now)}
+					if !plan.ReversibleUntil.IsZero() {
+						t := plan.ReversibleUntil.UTC()
+						pj.Undo.ReversibleUntil = &t
+					}
+				}
+				out = append(out, pj)
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"payments": out})
 		}))
@@ -753,6 +769,20 @@ type IntentJSON struct {
 	CreatedAt      time.Time     `json:"created_at"`
 	UpdatedAt      time.Time     `json:"updated_at"`
 	Decision       *DecisionJSON `json:"decision,omitempty"`
+}
+
+// PaymentJSON is a payment in a mandate's list, with whether it can be undone.
+type PaymentJSON struct {
+	IntentJSON
+	Undo *UndoJSON `json:"undo,omitempty"`
+}
+
+// UndoJSON is a payment's reversal plan, as the dashboard needs it.
+type UndoJSON struct {
+	Kind            string     `json:"kind"`
+	Status          string     `json:"status"`
+	ReversibleUntil *time.Time `json:"reversible_until,omitempty"`
+	Possible        bool       `json:"possible"` // settled, and Undo would run now
 }
 
 // DecisionJSON is the wire form of a decision.

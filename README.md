@@ -62,7 +62,7 @@ Payments over the mandate's approval threshold, or that look unusual, wait for y
 POST /v1/push/pairings          ->  {"url": "http://localhost:8080/push/pair#code=..."}
 ```
 
-Open the link on the device and tap "Turn on notifications". Payments over ₹5,000 (`PIEGEN_STEP_UP_ABOVE`) also need your PIN, set once with `POST /v1/users/me/pin`. If an agent asks for approval more than 5 times in an hour (`PIEGEN_APPROVALS_PER_HOUR`), it is suspended and you get an alert; `POST /v1/agents/{id}/reinstate` brings it back. Each notification carries a one-time link to an approval page with the reasons; it works once, and not after the approval expires. Without notifications, `GET /v1/approvals` is the inbox. Web push needs HTTPS except on `localhost`, so to try it on a phone, expose the gateway through an HTTPS tunnel and set `PIEGEN_PUBLIC_URL` to that address. On iPhone, add the page to the Home Screen first.
+Open the link on the device and tap "Turn on notifications". Payments over ₹5,000 (`PIEGEN_STEP_UP_ABOVE`) also need your PIN, set once with `POST /v1/users/me/pin`. If an agent asks for approval more than 5 times in an hour (`PIEGEN_APPROVALS_PER_HOUR`), it is suspended and you get an alert; `POST /v1/agents/{id}/reinstate` brings it back. Each notification carries a one-time link to an approval page with the reasons; it works once, and not after the approval expires. Without notifications, the dashboard's Approvals page (or `GET /v1/approvals`) is the inbox. Web push needs HTTPS except on `localhost`, so to try it on a phone, expose the gateway through an HTTPS tunnel and set `PIEGEN_PUBLIC_URL` to that address. On iPhone, add the page to the Home Screen first.
 
 ### Undo a payment, or contain an agent
 
@@ -155,7 +155,7 @@ docs/           design, ADRs, diagrams
 | D | Risk scoring | 23-27 | done |
 | E | Approvals and undo | 28-32 | done |
 | F | MCP server, demo agent, red team | 33-38 | 33-35, 37 done |
-| G | Dashboard | 39-43 | 40, 41 done; 39 built, live once deployed |
+| G | Dashboard | 39-43 | 40-42 done; 39 built, live once deployed |
 | H | Proving it: tracing, load, security | 44-47 | |
 | I | Ship: hosted demo, README, video | 48-51 | |
 | J | Razorpay test-mode rail | 52-53 | |

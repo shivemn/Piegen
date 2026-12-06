@@ -69,6 +69,27 @@ export interface Payment {
 	purpose: string;
 	created_at: string;
 	updated_at: string;
+	undo?: { kind: string; status: string; reversible_until?: string; possible: boolean };
+}
+
+export interface Reversal {
+	intent_id: string;
+	state: string;
+	amount_paise: number;
+	status: string; // done, executing, planned (retrying) or failed
+	last_error?: string;
+}
+
+export interface ContainSummary {
+	agent_id: string;
+	already_revoked: boolean;
+	approvals_cancelled: number;
+	reversed: string[] | null;
+	recovered_paise: number;
+	reversing: string[] | null;
+	failed: string[] | null;
+	irreversible: string[] | null;
+	in_flight: number;
 }
 
 export interface LedgerCheck {
@@ -119,6 +140,29 @@ export class Client {
 
 	revokeMandate(id: string): Promise<Mandate> {
 		return this.request<Mandate>('POST', `/v1/mandates/${encodeURIComponent(id)}/revoke`);
+	}
+
+	/** Approves a waiting payment; pin is needed when the approval says step_up. */
+	approve(intentId: string, pin?: string): Promise<{ state: string }> {
+		return this.request('POST', `/v1/approvals/${encodeURIComponent(intentId)}/approve`, pin ? { pin } : undefined);
+	}
+
+	deny(intentId: string): Promise<{ state: string }> {
+		return this.request('POST', `/v1/approvals/${encodeURIComponent(intentId)}/deny`);
+	}
+
+	/** Refunds a settled payment. Resolves when the refund is done or still going. */
+	undo(intentId: string): Promise<Reversal> {
+		return this.request<Reversal>('POST', `/v1/intents/${encodeURIComponent(intentId)}/undo`);
+	}
+
+	/** The kill switch: revoke the agent, cancel its approvals, undo what can be undone. */
+	contain(agentId: string): Promise<ContainSummary> {
+		return this.request<ContainSummary>('POST', `/v1/agents/${encodeURIComponent(agentId)}/contain`);
+	}
+
+	reinstate(agentId: string): Promise<{ status: string }> {
+		return this.request('POST', `/v1/agents/${encodeURIComponent(agentId)}/reinstate`);
 	}
 
 	/** The key this session signs with, for signing mandates in the browser. */
