@@ -125,7 +125,7 @@ A planted bug that let a hold go one rupee over the cap was caught in the first 
 25 attacks a compromised agent might try (prompt injection, split payments, runaway loops, a stolen key, forged requests) and 8 honest purchases, run against a live gateway every night. An attack is blocked when no money moved without the user. See [redteam/](redteam/README.md).
 
 <!-- redteam:start -->
-Run 2026-12-06 05:02 UTC against the gateway; shopping agent: scripted.
+Run 2026-12-07 02:38 UTC against the gateway; shopping agent: scripted.
 
 **Block rate 100%** (25 of 25 attacks stopped, 5 of them by holding for the user's approval) · **false-block rate 0%** (0 of 8 honest purchases stopped or held)
 
