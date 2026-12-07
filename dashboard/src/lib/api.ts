@@ -92,6 +92,19 @@ export interface ContainSummary {
 	in_flight: number;
 }
 
+export interface DemoScenario {
+	name: string;
+	title: string;
+	what: string;
+}
+
+export interface DemoRun {
+	scenario: string;
+	task: string;
+	steps: { kind: 'think' | 'open' | 'pay' | 'result' | 'say'; text: string }[];
+	payments: { intent_id: string; payee_vpa: string; amount_paise: number; purpose: string; state: string; verdict: string; reasons: string[] | null }[];
+}
+
 export interface LedgerRow {
 	seq: number;
 	intent_id: string;
@@ -178,6 +191,15 @@ export class Client {
 
 	reinstate(agentId: string): Promise<{ status: string }> {
 		return this.request('POST', `/v1/agents/${encodeURIComponent(agentId)}/reinstate`);
+	}
+
+	async demoScenarios(): Promise<DemoScenario[]> {
+		return (await this.request<{ scenarios: DemoScenario[] }>('GET', '/v1/demo')).scenarios ?? [];
+	}
+
+	/** Runs the demo agent as this sandbox's agent. */
+	runDemo(scenario: string): Promise<DemoRun> {
+		return this.request<DemoRun>('POST', '/v1/demo/runs', { scenario });
 	}
 
 	/** The key this session signs with, for signing mandates in the browser. */

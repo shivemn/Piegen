@@ -7,6 +7,8 @@
 //	PIEGEN_WEBHOOK_URL           where settled payments are posted (optional)
 //	PIEGEN_WEBHOOK_SECRET        HMAC secret for webhook signatures (required with the URL)
 //	PIEGEN_RAILSIM_ADMIN_TOKEN   enables /admin/faults (fault injection); keep it secret in public demos
+//	PIEGEN_RAILSIM_PAYER_BALANCE the demo payer's (user@piegen) balance in rupees (default 100000)
+//	PORT                         listen on this port when PIEGEN_RAILSIM_ADDR is unset (hosting platforms set it)
 package main
 
 import (
@@ -16,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -29,7 +32,13 @@ func main() {
 	log := logging.New(os.Stdout, os.Getenv("PIEGEN_WEBHOOK_SECRET"), os.Getenv("PIEGEN_RAILSIM_ADMIN_TOKEN"))
 	slog.SetDefault(log)
 
-	addr := env("PIEGEN_RAILSIM_ADDR", ":8090")
+	addr := env("PIEGEN_RAILSIM_ADDR", "")
+	if addr == "" && os.Getenv("PORT") != "" {
+		addr = ":" + os.Getenv("PORT")
+	}
+	if addr == "" {
+		addr = ":8090"
+	}
 	delay, err := time.ParseDuration(env("PIEGEN_RAILSIM_SETTLE_DELAY", "300ms"))
 	if err != nil {
 		log.Error("bad PIEGEN_RAILSIM_SETTLE_DELAY", "err", err)
@@ -58,6 +67,14 @@ func main() {
 
 	s := sim.New(sim.Options{SettleDelay: delay, Notifier: notifier, AdminToken: adminToken, Tracer: tracer})
 	s.Seed()
+	if v := os.Getenv("PIEGEN_RAILSIM_PAYER_BALANCE"); v != "" {
+		rupees, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || rupees < 0 || rupees > 1_000_000_000 {
+			log.Error("PIEGEN_RAILSIM_PAYER_BALANCE: want whole rupees", "got", v)
+			os.Exit(2)
+		}
+		_ = s.SetBalance("user@piegen", rupees*100)
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/shops/", shops.Handler()) // the demo merchants' sites

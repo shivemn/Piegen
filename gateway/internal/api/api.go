@@ -17,6 +17,7 @@ import (
 
 	"github.com/shivemn/piegen/gateway/internal/approvals"
 	"github.com/shivemn/piegen/gateway/internal/auth"
+	"github.com/shivemn/piegen/gateway/internal/demo"
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/intents"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
@@ -65,7 +66,8 @@ type Deps struct {
 	AgentMandates AgentMandates
 	Budgets       Budgets
 	Log           *slog.Logger
-	Metrics       *Metrics // optional
+	Metrics       *Metrics      // optional
+	Demo          *demo.Service // the public demo; nil unless PIEGEN_DEMO=on
 }
 
 // Ledger reads the hash-chained ledger.
@@ -711,6 +713,9 @@ func Handler(d Deps) http.Handler {
 		writeJSON(w, http.StatusOK, toJSON(m))
 	}))
 
+	if d.Demo != nil {
+		demoRoutes(mux, d, user)
+	}
 	return cors(d.DashboardOrigins, mux)
 }
 

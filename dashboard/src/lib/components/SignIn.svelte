@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { ApiError } from '#lib/api.js';
 	import { rupees } from '#lib/money.js';
-	import { DEFAULT_GATEWAY, session } from '#lib/session.svelte.js';
+	import { DEFAULT_GATEWAY, DEMO, session } from '#lib/session.svelte.js';
 	import { KeyFormatError } from '#lib/signing.js';
 
 	let gateway = $state(DEFAULT_GATEWAY);
@@ -38,6 +39,26 @@
 			return "This browser can't sign with Ed25519. Use a current version of Chrome, Edge, Firefox or Safari.";
 		}
 		return 'Sign-in failed. Check the details and try again.';
+	}
+
+	let starting = $state(false);
+	let demoError = $state('');
+	async function tryDemo() {
+		starting = true;
+		demoError = '';
+		try {
+			await session.startDemo(DEFAULT_GATEWAY);
+			await goto('/demo');
+		} catch (e) {
+			demoError =
+				e instanceof ApiError && e.code === 'rate_limited'
+					? 'Lots of demos have started from your network in the last hour. Try again later.'
+					: e instanceof TypeError
+						? 'The demo server is waking up (it sleeps when idle). Give it a minute and try again.'
+						: explain(e);
+		} finally {
+			starting = false;
+		}
 	}
 
 	async function submit(ev: SubmitEvent) {
@@ -78,9 +99,23 @@
 		</ul>
 	</section>
 
-	<section class="flex items-center px-6 py-12 sm:px-12">
-		<form class="w-full max-w-sm" onsubmit={submit}>
-			<h2 class="title text-3xl">Sign in</h2>
+	<section class="flex flex-col justify-center px-6 py-12 sm:px-12">
+		{#if DEMO}
+			<div class="w-full max-w-sm">
+				<h2 class="title text-3xl">Try it now</h2>
+				<p class="mt-2 leading-relaxed text-slate">
+					You get a sandbox of your own: an account, a shopping agent, and a ₹2,000 grocery mandate you sign in this browser. Then
+					set the agent loose on two shops, one of which tries to trick it. No sign-up; everything is wiped at 3 am IST.
+				</p>
+				<button class="mt-6 w-full rounded-md bg-ink px-4 py-3 font-semibold text-paper hover:bg-ink-soft disabled:opacity-60"
+					onclick={tryDemo} disabled={starting}>{starting ? 'Setting up your sandbox…' : 'Start the demo'}</button>
+				{#if demoError}
+					<p class="mt-4 border-l-4 border-deny bg-white px-3 py-2 text-deny" role="alert">{demoError}</p>
+				{/if}
+			</div>
+		{/if}
+		<form class="w-full max-w-sm {DEMO ? 'mt-14 border-t border-line pt-10' : ''}" onsubmit={submit}>
+			<h2 class="title {DEMO ? 'text-2xl' : 'text-3xl'}">{DEMO ? 'Or sign in with your own key' : 'Sign in'}</h2>
 			<p class="mt-2 text-slate">With the user ID and key you were given when you set Piegen up.</p>
 
 			<label class="mt-8 block">

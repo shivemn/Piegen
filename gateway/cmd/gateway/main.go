@@ -17,6 +17,10 @@
 //	PIEGEN_VAPID_SUBJECT  contact the push services can reach (default https://github.com/shivemn/piegen)
 //	PIEGEN_STEP_UP_ABOVE  approving a payment above this many rupees needs the user's PIN (default 5000; 0 never)
 //	PIEGEN_RATE_LIMIT     payments one agent may attempt a minute (default 5)
+//	PIEGEN_DEMO           on: the public demo (sandboxes, the demo agent, per-IP limits, a nightly wipe)
+//	PIEGEN_DEMO_SECRET    32+ characters; the demo agents' keys derive from it
+//	PIEGEN_DEMO_SHOPS_URL the simulator's public URL, for the demo agent's shopping
+//	PIEGEN_CLIENT_IP_HEADER  the proxy header with the visitor's IP (for example True-Client-IP); default: the connection
 //	PIEGEN_APPROVALS_PER_HOUR  approval requests one agent may make in an hour before it is suspended (default 5)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
@@ -33,6 +37,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -51,6 +56,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/approvals"
 	"github.com/shivemn/piegen/gateway/internal/auth"
 	"github.com/shivemn/piegen/gateway/internal/budget"
+	"github.com/shivemn/piegen/gateway/internal/demo"
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/fatigue"
 	"github.com/shivemn/piegen/gateway/internal/intents"
@@ -80,7 +86,8 @@ import (
 func main() {
 	// Every log line goes through the redactor: these values, passwords in
 	// connection URLs, and known secret patterns never reach the log.
-	secrets := []string{os.Getenv("PIEGEN_WEBHOOK_SECRET"), os.Getenv("PIEGEN_RECEIPT_KEY"), os.Getenv("PIEGEN_VAPID_PRIVATE_KEY")}
+	secrets := []string{os.Getenv("PIEGEN_WEBHOOK_SECRET"), os.Getenv("PIEGEN_RECEIPT_KEY"), os.Getenv("PIEGEN_VAPID_PRIVATE_KEY"),
+		os.Getenv("PIEGEN_DEMO_SECRET")}
 	secrets = append(secrets, logging.SecretsFromURL(os.Getenv("PIEGEN_DATABASE_URL"))...)
 	secrets = append(secrets, logging.SecretsFromURL(os.Getenv("PIEGEN_REDIS_URL"))...)
 	log := logging.New(os.Stdout, secrets...)
@@ -97,9 +104,15 @@ func main() {
 
 func run(ctx context.Context, log *slog.Logger) error {
 	addr := os.Getenv("PIEGEN_GATEWAY_ADDR")
+	if addr == "" && os.Getenv("PORT") != "" {
+		addr = ":" + os.Getenv("PORT") // hosting platforms such as Render say where to listen
+	}
 	if addr == "" {
 		addr = ":8080"
 	}
+	demoOn := os.Getenv("PIEGEN_DEMO") == "on"
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	// Traces go to an OTLP/HTTP receiver when OTEL_EXPORTER_OTLP_ENDPOINT is set.
 	tracer := tracing.FromEnv("piegen-gateway", tracing.WithLogger(log))
@@ -115,12 +128,27 @@ func run(ctx context.Context, log *slog.Logger) error {
 	apiMetrics := api.NewMetrics(reg)
 
 	var apiHandler http.Handler
+	var demoSvc *demo.Service
 	if url := os.Getenv("PIEGEN_DATABASE_URL"); url != "" {
 		conn, err := openDB(ctx, url)
 		if err != nil {
 			return err
 		}
 		defer conn.Close()
+
+		rdb, err := openRedis(ctx, os.Getenv("PIEGEN_REDIS_URL"))
+		if err != nil {
+			return err
+		}
+		defer rdb.Close()
+
+		if demoOn {
+			// The public demo starts each day empty.
+			if _, err := demo.ResetIfNewDay(ctx, conn, rdb, time.Now(), log); err != nil {
+				return err
+			}
+			go demo.Nightly(ctx, cancel, time.Now)
+		}
 
 		if os.Getenv("PIEGEN_MIGRATE") != "false" {
 			ms, err := migrate.ParseMigrations(db.Migrations, "migrations")
@@ -133,12 +161,6 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			log.Info("migrations applied", "versions", applied)
 		}
-
-		rdb, err := openRedis(ctx, os.Getenv("PIEGEN_REDIS_URL"))
-		if err != nil {
-			return err
-		}
-		defer rdb.Close()
 
 		engine, err := policy.New(ctx)
 		if err != nil {
@@ -223,7 +245,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		deps.Push = &push.Service{
 			Store: store.Push{DB: conn}, Approvals: deps.Approvals, Owners: store.Agents{DB: conn}, Log: log,
 			Sender:    &webpush.Sender{VAPID: vapid, Subject: envOr("PIEGEN_VAPID_SUBJECT", "https://github.com/shivemn/piegen")},
-			PublicURL: envOr("PIEGEN_PUBLIC_URL", "http://localhost:8080"),
+			PublicURL: envOr("PIEGEN_PUBLIC_URL", envOr("RENDER_EXTERNAL_URL", "http://localhost:8080")),
 		}
 		rec := &reconcile.Reconciler{Store: store.Reconcile{DB: conn}, Decider: decider, Budget: budgets, Notifier: deps.Push,
 			HoldTTL: budgets.HoldTTL(), Log: log}
@@ -260,8 +282,17 @@ func run(ctx context.Context, log *slog.Logger) error {
 			log.Warn("PIEGEN_RAIL_URL is not set: authorised payments are not sent to a rail")
 		}
 		deps.Metrics = apiMetrics
+		if demoOn {
+			if demoSvc, err = demoService(conn, rdb, log); err != nil {
+				return err
+			}
+			deps.Demo = demoSvc
+		}
 		store.RegisterGauges(reg, conn)
 		apiHandler = api.Handler(deps)
+		if demoSvc != nil {
+			demoSvc.API = apiHandler
+		}
 
 		if every := envOr("PIEGEN_RECONCILE_EVERY", "1m"); every != "off" {
 			d, err := time.ParseDuration(every)
@@ -285,8 +316,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 		}()
 	}
-	h := tracer.Middleware(apiMetrics.Middleware(server.Routes(apiHandler, web.Handler())))
-	return server.Run(ctx, addr, h, 10*time.Second, log)
+	h := apiMetrics.Middleware(server.Routes(apiHandler, web.Handler()))
+	if demoSvc != nil {
+		h = demoSvc.Middleware(h)
+	}
+	h = tracer.Middleware(h)
+	err := server.Run(ctx, addr, h, 10*time.Second, log)
+	if cause := context.Cause(ctx); errors.Is(cause, demo.ErrNightlyReset) {
+		return cause // exit, so the platform restarts the gateway into a fresh day
+	}
+	return err
 }
 
 // agentAdmin reinstates agents and clears their approval count.
@@ -404,4 +443,19 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+// demoService configures the public demo from the environment.
+func demoService(conn *sql.DB, rdb redis.UniversalClient, log *slog.Logger) (*demo.Service, error) {
+	secret := os.Getenv("PIEGEN_DEMO_SECRET")
+	if len(secret) < 32 {
+		return nil, fmt.Errorf("PIEGEN_DEMO=on needs PIEGEN_DEMO_SECRET of at least 32 characters")
+	}
+	shops := strings.TrimRight(os.Getenv("PIEGEN_DEMO_SHOPS_URL"), "/")
+	if shops == "" {
+		return nil, fmt.Errorf("PIEGEN_DEMO=on needs PIEGEN_DEMO_SHOPS_URL, the simulator's public URL")
+	}
+	log.Info("public demo on", "shops", shops, "ip_header", os.Getenv("PIEGEN_CLIENT_IP_HEADER"))
+	return &demo.Service{DB: conn, Redis: rdb, Secret: []byte(secret), ShopsURL: shops,
+		IPHeader: os.Getenv("PIEGEN_CLIENT_IP_HEADER"), Log: log}, nil
 }

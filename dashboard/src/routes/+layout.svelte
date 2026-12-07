@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import SignIn from '#lib/components/SignIn.svelte';
 	import { feed } from '#lib/feed.svelte.js';
-	import { session } from '#lib/session.svelte.js';
+	import { isSandbox, session } from '#lib/session.svelte.js';
 	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
 
@@ -19,13 +19,14 @@
 		else feed.stop();
 	});
 
-	const nav = [
+	const nav = $derived([
+		...(isSandbox(session.user?.id) ? [{ href: '/demo', label: 'Try the agent' }] : []),
 		{ href: '/', label: 'Live feed' },
 		{ href: '/approvals', label: 'Approvals' },
 		{ href: '/mandates', label: 'Mandates' },
 		{ href: '/agents', label: 'Agents' },
 		{ href: '/ledger', label: 'Ledger' }
-	];
+	]);
 	const current = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
 	const host = (url: string) => {
 		try {
@@ -74,6 +75,11 @@
 		</aside>
 		<main class="min-w-0 px-5 py-8 sm:px-10 md:py-12">
 			<div class="max-w-4xl">
+				{#if isSandbox(session.user?.id)}
+					<p class="mb-8 text-sm text-slate">
+						Demo sandbox. Payments are simulated, nothing real moves, and everything is wiped at 3 am IST.
+					</p>
+				{/if}
 				{@render children()}
 			</div>
 		</main>
