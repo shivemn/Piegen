@@ -179,7 +179,7 @@ docs/           design, ADRs, diagrams
 | E | Approvals and undo | 28-32 | done |
 | F | MCP server, demo agent, red team | 33-38 | 33-35, 37 done |
 | G | Dashboard | 39-43 | 40-43 done; 39 built, live once deployed |
-| H | Proving it: tracing, load, security | 44-47 | 44, 45 done; 46 built, results once the load-test workflow runs |
+| H | Proving it: tracing, load, security | 44-47 | 44, 45, 47 done; 46 built, results once the load-test workflow runs |
 | I | Ship: hosted demo, README, video | 48-51 | |
 | J | Razorpay test-mode rail | 52-53 | |
 

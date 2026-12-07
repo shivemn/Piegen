@@ -397,7 +397,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **44. Tracing and metrics**: OpenTelemetry from MCP server through gateway to simulator; Grafana dashboards for latency, verdicts and holds. Done when one payment can be followed in a single trace.
 - [x] **45. Concurrency proof** (MVP): property tests with `rapid` and the race detector, checking `spent + held <= cap` always holds. Done when 10,000 random interleavings pass.
 - [ ] **46. Load test**: k6 with 100 agents on shared mandates at 500 requests/s. Done when p99 and zero-overspend results are in the README.
-- [ ] **47. Security pass**: log redaction, secret handling, `govulncheck` and `npm audit` in CI. Done when CI fails on a planted secret in logs.
+- [x] **47. Security pass**: log redaction, secret handling, `govulncheck` and `npm audit` in CI. Done when CI fails on a planted secret in logs.
 
 ### Phase I: Ship (4 tasks)
 

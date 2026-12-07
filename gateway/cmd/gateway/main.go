@@ -54,6 +54,7 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/domain"
 	"github.com/shivemn/piegen/gateway/internal/fatigue"
 	"github.com/shivemn/piegen/gateway/internal/intents"
+	"github.com/shivemn/piegen/gateway/internal/logging"
 	"github.com/shivemn/piegen/gateway/internal/mandates"
 	"github.com/shivemn/piegen/gateway/internal/merchants"
 	"github.com/shivemn/piegen/gateway/internal/metrics"
@@ -77,7 +78,12 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// Every log line goes through the redactor: these values, passwords in
+	// connection URLs, and known secret patterns never reach the log.
+	secrets := []string{os.Getenv("PIEGEN_WEBHOOK_SECRET"), os.Getenv("PIEGEN_RECEIPT_KEY"), os.Getenv("PIEGEN_VAPID_PRIVATE_KEY")}
+	secrets = append(secrets, logging.SecretsFromURL(os.Getenv("PIEGEN_DATABASE_URL"))...)
+	secrets = append(secrets, logging.SecretsFromURL(os.Getenv("PIEGEN_REDIS_URL"))...)
+	log := logging.New(os.Stdout, secrets...)
 	slog.SetDefault(log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

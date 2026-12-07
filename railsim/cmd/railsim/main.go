@@ -19,13 +19,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shivemn/piegen/railsim/internal/logging"
 	"github.com/shivemn/piegen/railsim/internal/shops"
 	"github.com/shivemn/piegen/railsim/internal/sim"
 	"github.com/shivemn/piegen/railsim/internal/tracing"
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := logging.New(os.Stdout, os.Getenv("PIEGEN_WEBHOOK_SECRET"), os.Getenv("PIEGEN_RAILSIM_ADMIN_TOKEN"))
 	slog.SetDefault(log)
 
 	addr := env("PIEGEN_RAILSIM_ADDR", ":8090")
