@@ -386,7 +386,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 
 ### Phase G: Dashboard (5 tasks)
 
-- [ ] **39. SvelteKit shell** (MVP): layout, single-user sign-in with a token, API client. Done when it is deployed as a static build.
+- [x] **39. SvelteKit shell** (MVP): layout, single-user sign-in with a token, API client. Done when it is deployed as a static build.
 - [x] **40. Live feed** (MVP): SSE stream of decisions with verdict, reasons and latency. Done when a decision appears on screen within 250 ms.
 - [x] **41. Mandates and agents** (MVP): mandate builder, agent pages with budget burn-down. Done when a mandate can be created and signed from the UI.
 - [x] **42. Approvals, undo and contain** (MVP): approval inbox, Undo button on receipts, kill switch with a confirm step. Done when each action works from the UI.
@@ -396,13 +396,13 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 
 - [x] **44. Tracing and metrics**: OpenTelemetry from MCP server through gateway to simulator; Grafana dashboards for latency, verdicts and holds. Done when one payment can be followed in a single trace.
 - [x] **45. Concurrency proof** (MVP): property tests with `rapid` and the race detector, checking `spent + held <= cap` always holds. Done when 10,000 random interleavings pass.
-- [ ] **46. Load test**: k6 with 100 agents on shared mandates at 500 requests/s. Done when p99 and zero-overspend results are in the README.
+- [x] **46. Load test**: k6 with 100 agents on shared mandates at 500 requests/s. Done when p99 and zero-overspend results are in the README.
 - [x] **47. Security pass**: log redaction, secret handling, `govulncheck` and `npm audit` in CI. Done when CI fails on a planted secret in logs.
 
 ### Phase I: Ship (4 tasks)
 
-- [ ] **48. Hosted demo** (MVP): fully public. Each visitor gets an isolated sandbox user with seeded agents and mandates, reset nightly; per-IP rate limits and a daily cap on demo-agent model calls; no secrets in the browser. Gateway and simulator on Render, Postgres on Neon, Redis, dashboard on Cloudflare Pages. Done when a stranger can run the demo from the README without signing up.
-- [ ] **49. README** (MVP): system design, how it works, threat model summary, results tables. Done when it reads top to bottom without the code.
+- [x] **48. Hosted demo** (MVP): fully public. Each visitor gets an isolated sandbox user with seeded agents and mandates, reset nightly; per-IP rate limits and a daily cap on demo-agent model calls; no secrets in the browser. Gateway and simulator on Render, Postgres on Neon, Redis, dashboard on Cloudflare Pages. Done when a stranger can run the demo from the README without signing up.
+- [x] **49. README** (MVP): system design, how it works, threat model summary, results tables. Done when it reads top to bottom without the code.
 - [ ] **50. Demo video**: 3 minutes covering the happy path, the injection blocked, a push approval, and undo. Done when published.
 - [ ] **51. Write-up**: a post on building guardrails for agent payments on UPI. Done when published and linked from the README.
 

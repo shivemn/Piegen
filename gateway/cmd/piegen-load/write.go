@@ -59,7 +59,7 @@ func table(r Results) string {
 	fmt.Fprintf(&w, "| Overspent mandates | %d of %d; the fullest burst mandate used %.0f%% of its cap | 0 |\n",
 		r.Overspent, len(r.Mandates), r.MaxBurstUsed*100)
 	fmt.Fprintf(&w, "| Budget agrees with Postgres | %d of %d mandates, to the paisa | all |\n", len(r.Mandates)-r.Mismatched, len(r.Mandates))
-	fmt.Fprintf(&w, "\n%s. Run %s on %s with k6 %s; settled %s of %s asked for in the steady group, and %s in the burst group. Details in [loadtest/results.md](loadtest/results.md).\n",
+	fmt.Fprintf(&w, "\n%s. Run %s on %s with %s; settled %s of %s asked for in the steady group, and %s in the burst group. Details in [loadtest/results.md](loadtest/results.md).\n",
 		cap1(verdict), r.Run, r.At.Format("2 Jan 2006"), r.K6.Version, inr(st.SettledPaise), inr(st.AskPaise), inr(bt.SettledPaise))
 	return w.String()
 }
