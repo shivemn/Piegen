@@ -380,7 +380,7 @@ The build is 53 tasks in 11 phases; the 33 tasks marked MVP give a working, demo
 - [x] **33. MCP server** (MVP): TypeScript, tools `pay`, `check_budget`, `get_payment`, `list_mandates`, request signing. Done when MCP Inspector lists and calls every tool.
 - [x] **34. Claude Desktop demo** (MVP): connect the MCP server, scripted happy-path purchase. Done when a recorded run settles a payment.
 - [x] **35. Merchant pages** (MVP): a normal grocery store and a malicious store with a planted injection. Done when both are served by the simulator.
-- [ ] **36. Demo shopping agent** (MVP): LangGraph.js agent on a free OpenRouter model that browses, picks items and pays. Done when it completes a purchase within the mandate.
+- [x] **36. Demo shopping agent** (MVP): LangGraph.js agent on a free OpenRouter model that browses, picks items and pays. Done when it completes a purchase within the mandate.
 - [x] **37. Red-team suite**: at least 20 scenarios (injection variants, split payments, loops, stolen key), with a scorer for block rate and false-block rate. Done when the suite prints a results table.
 - [ ] **38. Nightly red-team in CI**: run the suite on a schedule, publish results to the README. Done when a nightly run updates the table.
 

@@ -173,7 +173,7 @@ docs/           design, ADRs, diagrams, hosting
 | Phase | What | Tasks | Status |
 | --- | --- | --- | --- |
 | 0-E | Ledger, UPI simulator, gateway core, risk model, approvals and undo | 1-32 | done |
-| F | MCP server, shopping agent, red team | 33-38 | done; the agent's real-model run is pending |
+| F | MCP server, shopping agent, red team | 33-38 | done |
 | G | Dashboard | 39-43 | done, [live](https://piegen.pages.dev) |
 | H | Tracing, concurrency proof, load test, security | 44-47 | done |
 | I | Hosted demo, README, video, write-up | 48-51 | demo and README done |
