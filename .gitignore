@@ -32,3 +32,4 @@ Thumbs.db
 
 # Redis snapshots from local runs
 dump.rdb
+loadtest/run/

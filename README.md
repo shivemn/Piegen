@@ -109,6 +109,14 @@ Measured 3 Dec 2026 with go1.27.4 on windows/amd64, 16 CPUs.
 | whole decision | 14.737 ms | 25.166 ms | 38.018 ms |
 <!-- bench:end -->
 
+### Under load
+
+[k6](https://k6.io) sends 500 payment requests a second for a minute from 100 agents. Then 100 more agents each send 20 payments at the same moment, asking for about twice their mandate's ₹100 cap. Each request is a real signed request to the gateway, which runs the rail simulator, Postgres and Valkey on the same machine. Afterwards `piegen-load report` waits for every payment to settle and checks every mandate: what settled never exceeds the cap, and the budget in Valkey agrees with Postgres to the paisa. The `load test` workflow runs it on GitHub Actions and writes this table ([how it works](loadtest/README.md)).
+
+<!-- loadtest:start -->
+Not run yet.
+<!-- loadtest:end -->
+
 ## The budget can't be overspent
 
 Every hold, settlement, release and refund is one Redis Lua script, so no two payments can both see the same money as free. A property test checks this the hard way ([`proof_test.go`](gateway/internal/budget/proof_test.go)). [rapid](https://github.com/flyingmutant/rapid) generates each case: a cap, a rate limit, and up to eight agents paying under the same mandate at once. Each agent runs its own payments in order, as the gateway does: hold, then settle or release, sometimes a refund, with retries of the same request at any point. A watcher reads the budget the whole time. With the race detector on:
@@ -171,7 +179,7 @@ docs/           design, ADRs, diagrams
 | E | Approvals and undo | 28-32 | done |
 | F | MCP server, demo agent, red team | 33-38 | 33-35, 37 done |
 | G | Dashboard | 39-43 | 40-43 done; 39 built, live once deployed |
-| H | Proving it: tracing, load, security | 44-47 | 44, 45 done |
+| H | Proving it: tracing, load, security | 44-47 | 44, 45 done; 46 built, results once the load-test workflow runs |
 | I | Ship: hosted demo, README, video | 48-51 | |
 | J | Razorpay test-mode rail | 52-53 | |
 

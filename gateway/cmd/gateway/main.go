@@ -16,6 +16,7 @@
 //	                      and paired browsers stop getting pushes after a restart
 //	PIEGEN_VAPID_SUBJECT  contact the push services can reach (default https://github.com/shivemn/piegen)
 //	PIEGEN_STEP_UP_ABOVE  approving a payment above this many rupees needs the user's PIN (default 5000; 0 never)
+//	PIEGEN_RATE_LIMIT     payments one agent may attempt a minute (default 5)
 //	PIEGEN_APPROVALS_PER_HOUR  approval requests one agent may make in an hour before it is suspended (default 5)
 //	PIEGEN_RISK_SCORER    model (default) | rules | none | fixed:<0-100> (a stub for demos and tests)
 //	PIEGEN_PAYEE_RISK     off (default) | static:<path to JSON of VPA -> risk> | detektive:<address> (planned)
@@ -139,7 +140,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		log.Info("policy loaded", "version", engine.Version())
 
-		budgets := budget.New(rdb, budget.Config{})
+		rateLimit, err := strconv.Atoi(envOr("PIEGEN_RATE_LIMIT", "5"))
+		if err != nil || rateLimit < 1 {
+			return fmt.Errorf("PIEGEN_RATE_LIMIT: want a whole number of at least 1, got %q", os.Getenv("PIEGEN_RATE_LIMIT"))
+		}
+		budgets := budget.New(rdb, budget.Config{RateLimit: rateLimit})
 		stepUpAbove, err := domain.ParseINR(envOr("PIEGEN_STEP_UP_ABOVE", "5000"))
 		if err != nil || stepUpAbove < 0 {
 			return fmt.Errorf("PIEGEN_STEP_UP_ABOVE: want rupees, got %q", os.Getenv("PIEGEN_STEP_UP_ABOVE"))
