@@ -1,0 +1,102 @@
+name: load test
+
+# 500 signed payment requests a second from 100 agents, then a burst from 100
+# more; then a check that no mandate was overspent. Commits loadtest/results.md,
+# results.json and the README table. Run it from the Actions tab.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: loadtest
+  cancel-in-progress: false
+
+jobs:
+  loadtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: piegen
+          POSTGRES_PASSWORD: piegen
+          POSTGRES_DB: piegen
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U piegen -d piegen"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports: ["6379:6379"]
+    env:
+      PIEGEN_DATABASE_URL: postgres://piegen:piegen@localhost:5432/piegen?sslmode=disable
+      PIEGEN_REDIS_URL: redis://localhost:6379/0
+      PIEGEN_WEBHOOK_SECRET: ci-loadtest-webhook-secret-0123
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+      - uses: grafana/setup-k6-action@v1
+
+      - name: Build the gateway, simulator and load tool
+        run: |
+          mkdir -p bin
+          go build -o bin/gateway ./gateway/cmd/gateway
+          go build -o bin/piegen-load ./gateway/cmd/piegen-load
+          (cd railsim && go build -o ../bin/railsim ./cmd/railsim)
+
+      - name: Start the simulator and the gateway
+        run: |
+          PIEGEN_RAILSIM_ADDR=127.0.0.1:8090 PIEGEN_RAILSIM_SETTLE_DELAY=100ms \
+            PIEGEN_WEBHOOK_URL=http://127.0.0.1:8080/v1/rail/webhooks \
+            nohup bin/railsim > railsim.log 2>&1 &
+          PIEGEN_GATEWAY_ADDR=127.0.0.1:8080 PIEGEN_RAIL_URL=http://127.0.0.1:8090 PIEGEN_DRILL_EVERY=off \
+            PIEGEN_METRICS_ADDR=127.0.0.1:9464 PIEGEN_RATE_LIMIT=100000 PIEGEN_APPROVALS_PER_HOUR=100000 \
+            nohup bin/gateway > gateway.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8080/healthz >/dev/null && curl -sf http://127.0.0.1:8090/healthz >/dev/null && exit 0
+            sleep 1
+          done
+          echo "the stack did not come up"; tail -50 gateway.log railsim.log; exit 1
+
+      - name: Prepare and sign the requests
+        run: bin/piegen-load prep -out loadtest/run
+
+      - name: Run k6
+        run: |
+          set +e
+          k6 run -e K6_VERSION="$(k6 version | head -1)" loadtest/pay.js
+          echo "k6 exited $?"
+
+      - name: Check the books and write the results
+        id: report
+        run: |
+          set +e
+          bin/piegen-load report -plan loadtest/run/plan.json -k6 loadtest/run/k6.json -readme README.md
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the results
+        if: steps.report.outputs.code == '0' || steps.report.outputs.code == '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md loadtest/results.md loadtest/results.json
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "Update load-test results"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Logs
+        if: always()
+        run: tail -60 gateway.log railsim.log || true
+
+      - name: Fail if a mandate was overspent or requests failed
+        if: steps.report.outputs.code != '0'
+        run: |
+          echo "piegen-load report exited ${{ steps.report.outputs.code }}; see loadtest/results.md"
+          exit 1
