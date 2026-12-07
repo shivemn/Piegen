@@ -114,7 +114,17 @@ Measured 3 Dec 2026 with go1.27.4 on windows/amd64, 16 CPUs.
 [k6](https://k6.io) sends 500 payment requests a second for a minute from 100 agents. Then 100 more agents each send 20 payments at the same moment, asking for about twice their mandate's ₹100 cap. Each request is a real signed request to the gateway, which runs the rail simulator, Postgres and Valkey on the same machine. Afterwards `piegen-load report` waits for every payment to settle and checks every mandate: what settled never exceeds the cap, and the budget in Valkey agrees with Postgres to the paisa. The `load test` workflow runs it on GitHub Actions and writes this table ([how it works](loadtest/README.md)).
 
 <!-- loadtest:start -->
-Not run yet.
+| | Measured | Target |
+| --- | --- | --- |
+| Steady load | 30000 payment requests at 500/s from 100 agents, 0 failed | 500/s |
+| Request latency, end to end | p50 41.6 ms, p95 57.9 ms, p99 125.9 ms | |
+| Allowed payments, including the rail accepting them | 600 paid; p50 142.9 ms, p99 283.1 ms | |
+| Decision latency, inside the gateway | p50 38.83 ms, p99 848.21 ms | p99 under 10 ms |
+| Burst | 100 mandates of ₹100.00, each sent 20 payments at once asking for ₹218.00 in all | |
+| Overspent mandates | 0 of 200; the fullest burst mandate used 39% of its cap | 0 |
+| Budget agrees with Postgres | 200 of 200 mandates, to the paisa | all |
+
+Pass. Run d6ah31 on 7 Dec 2026 with k6 k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64); settled ₹153.00 of ₹59,850.00 asked for in the steady group, and ₹2,849.80 in the burst group. Details in [loadtest/results.md](loadtest/results.md).
 <!-- loadtest:end -->
 
 ## The budget can't be overspent

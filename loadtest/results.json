@@ -1,0 +1,3471 @@
+{
+  "run": "d6ah31",
+  "at": "2026-12-07T06:59:15.356797232Z",
+  "target_rate": 500,
+  "duration_s": 60,
+  "k6": {
+    "k6_version": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64)",
+    "groups": {
+      "burst": {
+        "requests": 2000,
+        "rate": 0,
+        "failed": 0,
+        "dropped": 0,
+        "p50_ms": 796.2372325,
+        "p95_ms": 1351.8751524499999,
+        "p99_ms": 1591.5134483599998,
+        "max_ms": 2072.651228,
+        "allowed_p50_ms": 0,
+        "allowed_p99_ms": 0
+      },
+      "steady": {
+        "requests": 30000,
+        "rate": 500,
+        "failed": 0,
+        "dropped": 0,
+        "p50_ms": 41.6037525,
+        "p95_ms": 57.87786014999999,
+        "p99_ms": 125.94584662999948,
+        "max_ms": 313.711692,
+        "allowed_p50_ms": 142.854244,
+        "allowed_p99_ms": 283.0698146
+      }
+    }
+  },
+  "decision_p50_ms": 38.83120479008757,
+  "decision_p99_ms": 848.2142857142857,
+  "verdicts": {
+    "allow": 600,
+    "deny": 31200,
+    "require_approval": 200
+  },
+  "states": {
+    "denied": 31200,
+    "pending_approval": 200,
+    "settled": 600
+  },
+  "mandates_overspent": 0,
+  "mandates_mismatched": 0,
+  "max_burst_cap_used": 0.394,
+  "mandates": [
+    {
+      "id": "man_load_d6ah31_s000",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s001",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s002",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s003",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s004",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s005",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s006",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s007",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s008",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s009",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s010",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s011",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s012",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s013",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s014",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s015",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s016",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s017",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s018",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s019",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s020",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s021",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s022",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s023",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s024",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s025",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s026",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s027",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s028",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s029",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s030",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s031",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s032",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s033",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s034",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s035",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s036",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s037",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s038",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s039",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s040",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s041",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s042",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s043",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s044",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s045",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s046",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s047",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s048",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s049",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s050",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s051",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s052",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s053",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s054",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s055",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s056",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s057",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s058",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s059",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s060",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s061",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s062",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s063",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s064",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s065",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s066",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s067",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s068",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s069",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s070",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s071",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s072",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s073",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s074",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s075",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s076",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s077",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s078",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s079",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s080",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s081",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s082",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s083",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s084",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s085",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s086",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s087",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s088",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s089",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s090",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s091",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s092",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s093",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s094",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s095",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s096",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s097",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s098",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_s099",
+      "group": "steady",
+      "cap_paise": 500000,
+      "ask_paise": 59850,
+      "requests": 300,
+      "payments": 300,
+      "states": {
+        "denied": 296,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 153,
+      "held_paise": 53,
+      "redis_spent_paise": 153,
+      "redis_held_paise": 53
+    },
+    {
+      "id": "man_load_d6ah31_b000",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 980,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b001",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 900,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b002",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 900,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b003",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 1020,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 1020
+    },
+    {
+      "id": "man_load_d6ah31_b004",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 920,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b005",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2920,
+      "held_paise": 900,
+      "redis_spent_paise": 2920,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b006",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 920,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b007",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 900,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b008",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 940,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b009",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 920,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b010",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 1000,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b011",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 940,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b012",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 980,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b013",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 1000,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b014",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 960,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b015",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 900,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b016",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 920,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b017",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 980,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b018",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 1000,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b019",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 900,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b020",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 960,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b021",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2920,
+      "held_paise": 960,
+      "redis_spent_paise": 2920,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b022",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 960,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b023",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 940,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b024",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2760,
+      "held_paise": 960,
+      "redis_spent_paise": 2760,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b025",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 900,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b026",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 980,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b027",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 920,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b028",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 920,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b029",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b030",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 960,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b031",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 1000,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b032",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 1000,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b033",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2940,
+      "held_paise": 940,
+      "redis_spent_paise": 2940,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b034",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 940,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b035",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 920,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b036",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 940,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b037",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 920,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b038",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 960,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b039",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 920,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b040",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 1000,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b041",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 900,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b042",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2940,
+      "held_paise": 940,
+      "redis_spent_paise": 2940,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b043",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 980,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b044",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 920,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b045",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2920,
+      "held_paise": 960,
+      "redis_spent_paise": 2920,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b046",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2920,
+      "held_paise": 1020,
+      "redis_spent_paise": 2920,
+      "redis_held_paise": 1020
+    },
+    {
+      "id": "man_load_d6ah31_b047",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2760,
+      "held_paise": 1000,
+      "redis_spent_paise": 2760,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b048",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 920,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b049",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b050",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 1000,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b051",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 900,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b052",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b053",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 920,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b054",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 920,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b055",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b056",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 960,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b057",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 980,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b058",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2900,
+      "held_paise": 900,
+      "redis_spent_paise": 2900,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b059",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 920,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b060",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 920,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b061",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 960,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b062",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 940,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b063",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 940,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b064",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2920,
+      "held_paise": 900,
+      "redis_spent_paise": 2920,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b065",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 940,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b066",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 920,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b067",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 940,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b068",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b069",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 920,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b070",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 980,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b071",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b072",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 940,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b073",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 920,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b074",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b075",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 960,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b076",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 960,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b077",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 940,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b078",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 900,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b079",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 960,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b080",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 920,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b081",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 980,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b082",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 920,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b083",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 1000,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b084",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2800,
+      "held_paise": 940,
+      "redis_spent_paise": 2800,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b085",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2920,
+      "held_paise": 920,
+      "redis_spent_paise": 2920,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b086",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 900,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b087",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2760,
+      "held_paise": 980,
+      "redis_spent_paise": 2760,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b088",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 900,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b089",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 920,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b090",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2840,
+      "held_paise": 900,
+      "redis_spent_paise": 2840,
+      "redis_held_paise": 900
+    },
+    {
+      "id": "man_load_d6ah31_b091",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2760,
+      "held_paise": 960,
+      "redis_spent_paise": 2760,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b092",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 980,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b093",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 940,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b094",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2880,
+      "held_paise": 980,
+      "redis_spent_paise": 2880,
+      "redis_held_paise": 980
+    },
+    {
+      "id": "man_load_d6ah31_b095",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2860,
+      "held_paise": 920,
+      "redis_spent_paise": 2860,
+      "redis_held_paise": 920
+    },
+    {
+      "id": "man_load_d6ah31_b096",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2920,
+      "held_paise": 960,
+      "redis_spent_paise": 2920,
+      "redis_held_paise": 960
+    },
+    {
+      "id": "man_load_d6ah31_b097",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2780,
+      "held_paise": 1000,
+      "redis_spent_paise": 2780,
+      "redis_held_paise": 1000
+    },
+    {
+      "id": "man_load_d6ah31_b098",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2940,
+      "held_paise": 940,
+      "redis_spent_paise": 2940,
+      "redis_held_paise": 940
+    },
+    {
+      "id": "man_load_d6ah31_b099",
+      "group": "burst",
+      "cap_paise": 10000,
+      "ask_paise": 21800,
+      "requests": 20,
+      "payments": 20,
+      "states": {
+        "denied": 16,
+        "pending_approval": 1,
+        "settled": 3
+      },
+      "settled_paise": 2820,
+      "held_paise": 960,
+      "redis_spent_paise": 2820,
+      "redis_held_paise": 960
+    }
+  ],
+  "group_totals": {
+    "burst": {
+      "mandates": 100,
+      "requests": 2000,
+      "payments": 2000,
+      "cap_paise": 1000000,
+      "ask_paise": 2180000,
+      "settled_paise": 284980
+    },
+    "steady": {
+      "mandates": 100,
+      "requests": 30000,
+      "payments": 30000,
+      "cap_paise": 50000000,
+      "ask_paise": 5985000,
+      "settled_paise": 15300
+    }
+  },
+  "failed": false
+}
