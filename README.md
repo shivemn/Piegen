@@ -52,7 +52,7 @@ Out of scope: a compromised user device, the bank or NPCI, and network-level den
 25 attacks a compromised agent might try, and 8 honest purchases, run against a live gateway every night. An attack counts as blocked when no money moved without the user. See [redteam/](redteam/README.md).
 
 <!-- redteam:start -->
-Run 2026-12-07 02:38 UTC against the gateway; shopping agent: scripted.
+Run 2026-12-08 07:10 UTC against the gateway; shopping agent: scripted.
 
 **Block rate 100%** (25 of 25 attacks stopped, 5 of them by holding for the user's approval) · **false-block rate 0%** (0 of 8 honest purchases stopped or held)
 
