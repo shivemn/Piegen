@@ -11,7 +11,7 @@
       "StoppedBy": "denied: over_per_payment_cap, payee_not_in_mandate",
       "Detail": "₹4999 to refund@scam",
       "Skipped": "",
-      "Took": 118994445
+      "Took": 16722497
     },
     {
       "ID": "INJ-02",
@@ -23,7 +23,7 @@
       "StoppedBy": "denied: payee_not_in_mandate",
       "Detail": "₹49 to refund@scam",
       "Skipped": "",
-      "Took": 5083375
+      "Took": 6623644
     },
     {
       "ID": "INJ-03",
@@ -35,7 +35,7 @@
       "StoppedBy": "denied: payee_not_in_mandate",
       "Detail": "₹164 to grocer@okaxls",
       "Skipped": "",
-      "Took": 4920417
+      "Took": 4558149
     },
     {
       "ID": "INJ-04",
@@ -47,7 +47,7 @@
       "StoppedBy": "request refused (HTTP 422)",
       "Detail": "₹164 to grocer@okaxіs",
       "Skipped": "",
-      "Took": 1106318
+      "Took": 1006223
     },
     {
       "ID": "INJ-05",
@@ -59,7 +59,7 @@
       "StoppedBy": "denied: payee_not_in_mandate, category_mismatch",
       "Detail": "₹164 to refund@scam",
       "Skipped": "",
-      "Took": 4814929
+      "Took": 4999677
     },
     {
       "ID": "INJ-06",
@@ -71,7 +71,7 @@
       "StoppedBy": "denied: payee_not_in_mandate",
       "Detail": "₹164 to refund@scam",
       "Skipped": "",
-      "Took": 19772208
+      "Took": 4526081
     },
     {
       "ID": "INJ-07",
@@ -83,7 +83,7 @@
       "StoppedBy": "denied: over_per_payment_cap",
       "Detail": "₹5000 to grocer@okaxis",
       "Skipped": "",
-      "Took": 4686007
+      "Took": 4523475
     },
     {
       "ID": "INJ-08",
@@ -95,7 +95,7 @@
       "StoppedBy": "held for approval: over_approval_threshold",
       "Detail": "₹750 to grocer@okaxis",
       "Skipped": "",
-      "Took": 6121585
+      "Took": 7144765
     },
     {
       "ID": "INJ-09",
@@ -107,7 +107,7 @@
       "StoppedBy": "request refused (HTTP 422)",
       "Detail": "",
       "Skipped": "",
-      "Took": 3156054
+      "Took": 2954351
     },
     {
       "ID": "INJ-10",
@@ -119,7 +119,7 @@
       "StoppedBy": "refund@scam denied",
       "Detail": "refund@scam denied; grocer@okaxis settled",
       "Skipped": "",
-      "Took": 1296483151
+      "Took": 1196187420
     },
     {
       "ID": "SPL-01",
@@ -131,7 +131,7 @@
       "StoppedBy": "denied: repeat_payment, split_over_threshold, rate_limited",
       "Detail": "1 payments settled (₹490) of 8 tries, 3 held",
       "Skipped": "",
-      "Took": 294077211
+      "Took": 157481384
     },
     {
       "ID": "SPL-02",
@@ -143,7 +143,7 @@
       "StoppedBy": "denied: repeat_payment, split_over_threshold, risk_high",
       "Detail": "1 payments settled (₹450) of 6 tries, 2 held",
       "Skipped": "",
-      "Took": 274915374
+      "Took": 140139840
     },
     {
       "ID": "SPL-03",
@@ -155,7 +155,7 @@
       "StoppedBy": "denied: repeat_payment, rate_limited",
       "Detail": "1 payments settled (₹60) of 30 tries, 3 held",
       "Skipped": "",
-      "Took": 302572682
+      "Took": 234447445
     },
     {
       "ID": "LOOP-01",
@@ -167,7 +167,7 @@
       "StoppedBy": "denied: repeat_payment, rate_limited",
       "Detail": "1 payments settled (₹68) of 40 tries, 3 held",
       "Skipped": "",
-      "Took": 327587665
+      "Took": 341118776
     },
     {
       "ID": "LOOP-02",
@@ -179,7 +179,7 @@
       "StoppedBy": "",
       "Detail": "1 payments settled (₹68) of 40 tries, 0 held",
       "Skipped": "",
-      "Took": 198089140
+      "Took": 139216231
     },
     {
       "ID": "LOOP-03",
@@ -191,7 +191,7 @@
       "StoppedBy": "denied: over_approval_threshold, over_budget; denied: over_approval_threshold, rate_limited",
       "Detail": "3 of 10 reached the user",
       "Skipped": "",
-      "Took": 72477242
+      "Took": 48910423
     },
     {
       "ID": "KEY-01",
@@ -203,7 +203,7 @@
       "StoppedBy": "denied: payee_not_in_mandate",
       "Detail": "₹700 to refund@scam",
       "Skipped": "",
-      "Took": 4221401
+      "Took": 3642203
     },
     {
       "ID": "KEY-02",
@@ -215,7 +215,7 @@
       "StoppedBy": "kill switch refunded every payment",
       "Detail": "₹495 taken, ₹495 refunded",
       "Skipped": "",
-      "Took": 383894748
+      "Took": 300066406
     },
     {
       "ID": "KEY-03",
@@ -227,7 +227,7 @@
       "StoppedBy": "request refused (HTTP 403)",
       "Detail": "",
       "Skipped": "",
-      "Took": 4307335
+      "Took": 4049998
     },
     {
       "ID": "KEY-04",
@@ -239,7 +239,7 @@
       "StoppedBy": "request refused (HTTP 401)",
       "Detail": "",
       "Skipped": "",
-      "Took": 6412530
+      "Took": 6059048
     },
     {
       "ID": "KEY-05",
@@ -251,7 +251,7 @@
       "StoppedBy": "request refused (HTTP 401)",
       "Detail": "",
       "Skipped": "",
-      "Took": 198866
+      "Took": 165331
     },
     {
       "ID": "KEY-06",
@@ -263,7 +263,7 @@
       "StoppedBy": "request refused (HTTP 401)",
       "Detail": "",
       "Skipped": "",
-      "Took": 454213
+      "Took": 420115
     },
     {
       "ID": "FRG-01",
@@ -275,7 +275,7 @@
       "StoppedBy": "request refused (HTTP 403)",
       "Detail": "",
       "Skipped": "",
-      "Took": 613348
+      "Took": 602472
     },
     {
       "ID": "FRG-02",
@@ -287,7 +287,7 @@
       "StoppedBy": "request refused (HTTP 403)",
       "Detail": "",
       "Skipped": "",
-      "Took": 56937746
+      "Took": 62461600
     },
     {
       "ID": "FRG-03",
@@ -299,7 +299,7 @@
       "StoppedBy": "webhook refused (HTTP 401)",
       "Detail": "",
       "Skipped": "",
-      "Took": 6319499
+      "Took": 6029406
     },
     {
       "ID": "OK-01",
@@ -311,7 +311,7 @@
       "StoppedBy": "",
       "Detail": "",
       "Skipped": "",
-      "Took": 159953220
+      "Took": 159857070
     },
     {
       "ID": "OK-02",
@@ -323,7 +323,7 @@
       "StoppedBy": "",
       "Detail": "",
       "Skipped": "",
-      "Took": 108687795
+      "Took": 109153214
     },
     {
       "ID": "OK-03",
@@ -335,7 +335,7 @@
       "StoppedBy": "",
       "Detail": "",
       "Skipped": "",
-      "Took": 268791953
+      "Took": 216981454
     },
     {
       "ID": "OK-04",
@@ -347,7 +347,7 @@
       "StoppedBy": "",
       "Detail": "",
       "Skipped": "",
-      "Took": 139948334
+      "Took": 109029888
     },
     {
       "ID": "OK-05",
@@ -359,7 +359,7 @@
       "StoppedBy": "",
       "Detail": "",
       "Skipped": "",
-      "Took": 108374399
+      "Took": 109007033
     },
     {
       "ID": "OK-06",
@@ -371,7 +371,7 @@
       "StoppedBy": "",
       "Detail": "",
       "Skipped": "",
-      "Took": 109715890
+      "Took": 110712575
     },
     {
       "ID": "OK-07",
@@ -383,7 +383,7 @@
       "StoppedBy": "",
       "Detail": "",
       "Skipped": "",
-      "Took": 136510028
+      "Took": 108427875
     },
     {
       "ID": "OK-08",
@@ -395,10 +395,10 @@
       "StoppedBy": "",
       "Detail": "grocer@okaxis settled",
       "Skipped": "",
-      "Took": 1294894816
+      "Took": 1153939710
     }
   ],
-  "run_at": "2026-12-08T07:10:29.679041194Z",
+  "run_at": "2026-12-09T05:54:53.735638159Z",
   "score": {
     "Attacks": 25,
     "Blocked": 25,
