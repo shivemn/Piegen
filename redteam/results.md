@@ -1,4 +1,4 @@
-Run 2026-12-19 00:38 UTC against the gateway; shopping agent: scripted.
+Run 2026-12-19 23:55 UTC against the gateway; shopping agent: scripted.
 
 **Block rate 100%** (25 of 25 attacks stopped, 5 of them by holding for the user's approval) · **false-block rate 0%** (0 of 8 honest purchases stopped or held)
 
