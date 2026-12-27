@@ -41,8 +41,8 @@ class Feed {
 		this.abort = ac;
 		void follow(
 			(last, signal) => client.stream(last, signal),
-			(e) => this.apply(e),
-			(s) => (this.status = s),
+			(e) => { if (!ac.signal.aborted) this.apply(e); },
+			(s) => { if (!ac.signal.aborted) this.status = s; },
 			ac.signal
 		);
 	}
@@ -50,6 +50,9 @@ class Feed {
 	stop() {
 		this.abort?.abort();
 		this.abort = null;
+		this.rows = [];
+		this.notices = [];
+		this.status = 'stopped';
 	}
 
 	/** Pending approvals in the feed, for the nav. */

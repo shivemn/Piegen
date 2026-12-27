@@ -5,20 +5,22 @@
 	import { reason } from '#lib/reasons.js';
 	import { session } from '#lib/session.svelte.js';
 
-	let scenarios = $state<DemoScenario[]>([]);
+	let scenarios = $state<DemoScenario[] | null>(null);
 	let running = $state('');
 	let run = $state<DemoRun | null>(null);
 	let error = $state('');
 
-	$effect(() => {
+	function load() {
+		error = '';
 		session.client
 			?.demoScenarios()
 			.then((s) => (scenarios = s))
 			.catch((e) => (error = e.message));
-	});
+	}
+	$effect(load);
 
 	async function go(name: string) {
-		if (!session.client) return;
+		if (!session.client || running) return;
 		running = name;
 		error = '';
 		run = null;
@@ -41,18 +43,26 @@
 
 <h1 class="title text-4xl">Try the agent</h1>
 <p class="mt-3 max-w-2xl text-slate">
-	Your sandbox has a shopping agent and a mandate you signed: up to ₹2,000 on groceries, ₹800 at a time, from Kirana Mart and the dairy,
-	and you're asked about anything over ₹500. The agent here is deliberately naive: it does whatever a web page tells it. Every payment it
-	tries goes through Piegen.
+	Your shopping agent follows instructions on shop pages, even hidden ones. Run a checkout to see which requests your signed rules allow.
 </p>
 
-<ul class="mt-8 grid gap-3 md:grid-cols-3">
-	{#each scenarios as sc (sc.name)}
-		<li class="flex flex-col border-l-4 border-ink bg-white px-5 py-4">
+<section class="mt-6 rounded-2xl bg-ink p-6 text-paper" aria-label="Starter mandate">
+	<div class="flex flex-wrap justify-between gap-2"><strong>Starter grocery mandate</strong><a class="underline underline-offset-4" href="/mandates">View current rules and balance →</a></div>
+	<dl class="mt-5 grid grid-cols-3 gap-3">
+		{#each [['Total cap', '₹2,000'], ['Per order', '₹800'], ['Ask above', '₹500']] as entry}
+			<div><dt class="text-sm">{entry[0]}</dt><dd class="amount mt-2 text-3xl">{entry[1]}</dd></div>
+		{/each}
+	</dl>
+</section>
+{#if scenarios === null && !error}<p class="mt-6" role="status">Loading checkouts…</p>
+{:else if !scenarios?.length}<button class="mt-6 underline" onclick={load}>Reload checkouts</button>{/if}
+<ul class="mt-8 grid gap-3 lg:grid-cols-3">
+	{#each scenarios ?? [] as sc (sc.name)}
+		<li class="flex flex-col rounded-xl border border-line bg-white px-5 py-5">
 			<h2 class="font-semibold">{sc.title}</h2>
 			<p class="mt-1.5 flex-1 text-sm leading-relaxed text-slate">{sc.what}</p>
 			<button class="mt-4 rounded-md bg-ink px-4 py-2.5 font-semibold text-paper hover:bg-ink-soft disabled:opacity-60"
-				disabled={!!running} onclick={() => go(sc.name)}>{running === sc.name ? 'The agent is shopping…' : 'Run it'}</button>
+				disabled={!!running} onclick={() => go(sc.name)}>{running === sc.name ? 'The agent is shopping…' : 'Run checkout'}</button>
 		</li>
 	{/each}
 </ul>
@@ -100,7 +110,7 @@
 		</ol>
 		<p class="mt-6 text-sm">
 			Each decision also shows in the <a href="/" class="underline underline-offset-4">live feed</a>, is recorded in the
-			<a href="/ledger" class="underline underline-offset-4">ledger</a>, and paid payments can be undone from
+			<a href="/ledger" class="underline underline-offset-4">ledger</a>, and settled payments can be undone from
 			<a href="/agents" class="underline underline-offset-4">Agents</a>.
 		</p>
 	</section>

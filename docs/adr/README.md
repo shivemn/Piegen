@@ -14,3 +14,4 @@ Short notes on choices that are hard to reverse, so the reasoning survives. A ne
 | [8](0008-undo-and-the-kill-switch.md) | Undo and the kill switch: refunds from a plan written before the money moves | accepted |
 | [9](0009-verified-categories-and-recent-payments.md) | Verified merchant categories, and rules on recent payments | accepted |
 | [10](0010-tracing-without-the-sdk.md) | Traces and metrics in OpenTelemetry's and Prometheus's formats, without their SDKs | accepted |
+| [11](0011-razorpay-as-a-second-rail.md) | Razorpay's test mode as a second rail, chosen by payee | accepted |

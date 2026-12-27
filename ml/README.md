@@ -46,3 +46,7 @@ Average precision: model 0.97, rules 0.59. The risk score is the model's probabi
 The thresholds stay at 40 and 75. The rules no longer raise the score; they explain it (the reasons a person sees on an approval), because taking the higher of rules and model gains a point or two of recall but asks about five times as many honest payments. The notebook gives the full reasoning. These figures are from synthetic agents and are optimistic: run the model in shadow on real traffic before trusting them.
 
 ![Precision-recall on test agents](model/pr_curve.png)
+
+### Cross-platform checks
+
+The stored CSV and generator configuration must match the manifest exactly. Regenerating the same input twice on one machine must remain byte-for-byte deterministic. For cross-platform comparisons the test permits a single adjacent floating-point value in `log_amount` and `history_log`, since platform implementations of `log1p` can round differently. Every other CSV cell and the header must match exactly.

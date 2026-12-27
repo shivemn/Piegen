@@ -2,18 +2,24 @@
 @import '@fontsource-variable/anek-latin/standard.css';
 
 @theme {
-	--color-ink: #1c2140;
-	--color-ink-soft: #2c3258;
-	--color-paper: #eef1f5;
-	--color-line: #d9dee7;
-	--color-slate: #5b637a;
+	--color-ink: #182b25;
+	--color-ink-soft: #30483f;
+	--color-paper: #f8f7f1;
+	--color-line: #d7dbd3;
+	--color-slate: #53635c;
 	--color-allow: #0f6b4f;
-	--color-ask: #b86e00;
+	--color-ask: #965500;
 	--color-deny: #b3261e;
 	--font-sans: 'Anek Latin Variable', system-ui, sans-serif;
 }
 
 @layer base {
+	button:enabled {cursor:pointer}
+	button:disabled {cursor:not-allowed;opacity:.65}
+	main {overflow-wrap:anywhere}
+	main :where(li.bg-white, section.bg-white, article.bg-white, p.bg-white, div.bg-white) {border-radius:.6rem;box-shadow:0 1px 3px #142f2412}
+	input,select,textarea {max-width:100%}
+	::selection {background:#ffdb65;color:#182b25}
 	html {
 		font-family: var(--font-sans);
 		color: var(--color-ink);

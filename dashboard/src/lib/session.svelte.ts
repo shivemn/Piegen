@@ -1,5 +1,6 @@
 // Who is signed in, for the whole app.
-import { ApiError, Client } from './api.js';
+import { starterTerms } from './sandbox.js';
+import { ApiError, Client, gatewayOrigin } from './api.js';
 import * as keystore from './keystore.js';
 import { signMandate } from './mandate.js';
 import { importSeed } from './signing.js';
@@ -11,6 +12,16 @@ export const isSandbox = (userId: string | undefined) => !!userId?.startsWith('u
 
 class Session {
 	ready = $state(false);
+	notice = $state('');
+	private expiry?: ReturnType<typeof setTimeout>;
+
+	private scheduleExpiry(iso: string) {
+		clearTimeout(this.expiry);
+		this.expiry = setTimeout(() => {
+			void this.signOut();
+			this.notice = 'The daily sandbox reset ended this session. Start a new demo to continue.';
+		}, Math.max(0, Date.parse(iso) - Date.now()));
+	}
 	user = $state<{ id: string; name: string; gateway: string } | null>(null);
 	client = $state<Client | null>(null);
 
@@ -19,6 +30,14 @@ class Session {
 		try {
 			const s = await keystore.load();
 			if (s) {
+				if (isSandbox(s.userId)) {
+					if (!s.expires || !(Date.parse(s.expires) > Date.now()) || s.gateway !== gatewayOrigin(DEFAULT_GATEWAY)) {
+						this.notice = 'Your sandbox expired. Start a new demo to continue.';
+						await keystore.clear();
+						return;
+					}
+					this.scheduleExpiry(s.expires);
+				}
 				this.client = new Client(s.gateway, s.userId, s.key);
 				this.user = { id: s.userId, name: s.name, gateway: s.gateway };
 			}
@@ -49,24 +68,24 @@ class Session {
 	 * browser signs the starter mandate, as any user would.
 	 */
 	async startDemo(gateway: string) {
-		const base = gateway.replace(/\/+$/, '');
+		const base = gatewayOrigin(gateway);
 		const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
 		const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
 		const resp = await fetch(`${base}/v1/demo/sandboxes`, {
-			method: 'POST',
+			method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(90000),
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ public_key: btoa(String.fromCharCode(...pub)) })
 		});
 		const sb = await resp.json().catch(() => ({}));
 		if (!resp.ok) throw new ApiError(resp.status, sb.error ?? `http_${resp.status}`, sb.message ?? resp.statusText);
 		const client = new Client(base, sb.user_id, pair.privateKey);
-		const t = sb.mandate;
-		await client.saveMandate(
-			await signMandate(pair.privateKey, sb.user_id, { ...t, valid_from: new Date(t.valid_from), valid_until: new Date(t.valid_until) })
-		);
+		const terms = starterTerms(sb);
+		await client.saveMandate(await signMandate(pair.privateKey, sb.user_id, terms));
 		const me = await client.me();
+		if (me.id !== sb.user_id) throw new Error('Unexpected sandbox identity');
+		this.scheduleExpiry(sb.expires);
 		try {
-			await keystore.save({ gateway: client.base, userId: me.id, name: me.name, key: pair.privateKey });
+			await keystore.save({ gateway: client.base, userId: me.id, name: me.name, key: pair.privateKey, expires: sb.expires });
 		} catch {
 			// this tab only
 		}
@@ -75,12 +94,14 @@ class Session {
 	}
 
 	async signOut() {
+		clearTimeout(this.expiry);
+		this.notice = '';
 		this.client = null;
 		this.user = null;
 		try {
 			await keystore.clear();
 		} catch {
-			// nothing saved
+			this.notice = 'Browser storage could not be cleared. Clear site data before leaving a shared device.';
 		}
 	}
 }

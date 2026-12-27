@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: piegen
       POSTGRES_PASSWORD: piegen # local only; the hosted demo uses Neon
       POSTGRES_DB: piegen
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U piegen -d piegen"]
@@ -19,7 +19,7 @@ services:
   valkey:
     image: valkey/valkey:8-alpine
     command: ["valkey-server", "--appendonly", "yes"]
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
     volumes: [valkeydata:/data]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
@@ -30,7 +30,7 @@ services:
   nats:
     image: nats:2.10-alpine
     command: ["-js", "-sd", "/data", "-m", "8222"]
-    ports: ["4222:4222", "8222:8222"]
+    ports: ["127.0.0.1:4222:4222", "127.0.0.1:8222:8222"]
     volumes: [natsdata:/data]
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://localhost:8222/healthz || exit 1"]
@@ -47,7 +47,7 @@ services:
       PIEGEN_WEBHOOK_SECRET: local-dev-webhook-secret # local only; at least 16 characters
       PIEGEN_RAILSIM_ADMIN_TOKEN: local-dev-admin-token # enables fault injection locally
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
-    ports: ["8090:8090"]
+    ports: ["127.0.0.1:8090:8090"]
 
   gateway:
     build: ../gateway
@@ -64,7 +64,15 @@ services:
       PIEGEN_RECEIPT_KEY: oMYLKgCL34OjxSgq2srDvUvoaf4nzTXPND7dt5Od5TM= # local only; generate a real one with piegen-keygen
       PIEGEN_METRICS_ADDR: ":9464" # Prometheus scrapes this; it isn't published to the host
       OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
-    ports: ["8080:8080"]
+      # Razorpay test mode, from the repo's .env when started with --env-file .env; empty: simulator only
+      # The distroless gateway image has no browser. This optional test
+      # rail requires an account with server-to-server payments enabled.
+      PIEGEN_RAZORPAY_FLOW: s2s
+      PIEGEN_RAZORPAY_KEY_ID: ${PIEGEN_RAZORPAY_KEY_ID:-}
+      PIEGEN_RAZORPAY_KEY_SECRET: ${PIEGEN_RAZORPAY_KEY_SECRET:-}
+      PIEGEN_RAZORPAY_MERCHANTS: "${PIEGEN_RAZORPAY_MERCHANTS:-grocer@okaxis|Kirana Mart|groceries}"
+      PIEGEN_RAZORPAY_WEBHOOK_SECRET: ${PIEGEN_RAZORPAY_WEBHOOK_SECRET:-}
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }
       valkey: { condition: service_healthy }
@@ -77,12 +85,12 @@ services:
     image: grafana/tempo:2.8.1
     command: ["-config.file=/etc/tempo.yaml"]
     volumes: ["./tempo.yaml:/etc/tempo.yaml:ro", "tempodata:/var/tempo"]
-    ports: ["4318:4318"] # OTLP/HTTP, so an MCP server on the host can send traces too
+    ports: ["127.0.0.1:4318:4318"] # OTLP/HTTP, so an MCP server on the host can send traces too
 
   prometheus:
     image: prom/prometheus:v3.5.0
     volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
     depends_on: [gateway]
 
   grafana:
@@ -94,7 +102,7 @@ services:
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus, tempo]
 
 volumes:

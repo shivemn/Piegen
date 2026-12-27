@@ -128,6 +128,18 @@ export interface LedgerCheck {
 	first_broken_seq?: number;
 }
 
+export function gatewayOrigin(value: string) {
+	try {
+		const url = new URL(value.trim());
+		const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+		if ((url.protocol === 'https:' || (local && url.protocol === 'http:')) &&
+			!url.username && !url.password && !url.search && !url.hash && /^\/*$/.test(url.pathname)) return url.origin;
+	} catch { /* show the same hint for malformed addresses */ }
+	const err = new Error('Use an HTTPS gateway origin without a path or credentials. HTTP is available on localhost.');
+	err.name = 'GatewayError';
+	throw err;
+}
+
 export class Client {
 	readonly base: string;
 
@@ -137,11 +149,15 @@ export class Client {
 		private readonly key: CryptoKey,
 		private readonly doFetch: typeof fetch = (...a) => fetch(...a)
 	) {
-		this.base = gateway.replace(/\/+$/, '');
+		this.base = gatewayOrigin(gateway);
 	}
 
 	me(): Promise<Me> {
 		return this.request<Me>('GET', '/v1/users/me');
+	}
+
+	setPIN(pin: string, current: string): Promise<void> {
+		return this.request('POST', '/v1/users/me/pin', { pin, current_pin: current });
 	}
 
 	async approvals(): Promise<Approval[]> {
@@ -230,7 +246,7 @@ export class Client {
 			Accept: 'text/event-stream'
 		};
 		if (lastId) headers['Last-Event-ID'] = lastId;
-		return this.doFetch(this.base + path, { headers, signal, cache: 'no-store' });
+		return this.doFetch(this.base + path, { headers, signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
 	}
 
 	async request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -242,7 +258,7 @@ export class Client {
 		if (raw) headers['Content-Type'] = 'application/json';
 		let resp: Response;
 		try {
-			resp = await this.doFetch(this.base + path, { method, headers, body: raw as BodyInit | undefined });
+			resp = await this.doFetch(this.base + path, { method, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(90000), body: raw as BodyInit | undefined });
 		} catch {
 			throw new ApiError(0, 'unreachable', `Can't reach the gateway at ${this.base}. Check the address and that it's running.`);
 		}

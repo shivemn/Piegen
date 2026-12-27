@@ -24,7 +24,7 @@
 		session.client?.agents().then((a) => {
 			agents = a.filter((x) => x.status === 'active');
 			if (!agentId && agents[0]) agentId = agents[0].id;
-		});
+		}).catch((e) => (error = e.message));
 	});
 
 	const id = 'man_' + Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 10);
@@ -40,20 +40,22 @@
 	const problems = $derived(
 		[
 			!agentId && 'Choose an agent.',
+			![total, perPayment, askAbove].every((v) => Number.isSafeInteger(Math.round(v * 100)) && Math.round(v * 100) / 100 === v) &&
+				'Use amounts with at most two decimal places.',
 			!terms.purpose && 'Say what the mandate is for.',
 			!(total > 0) && 'The total must be more than ₹0.',
 			!(perPayment > 0 && perPayment <= total) && 'One payment can be at most the total.',
 			!(askAbove > 0 && askAbove <= perPayment) && 'The amount you approve yourself can be at most one payment.',
 			payees.length + categories.length === 0 && 'Allow at least one payee or kind of shop.',
 			...payees.filter((p) => !vpa.test(p)).map((p) => `${p} isn't a UPI ID (name@bank).`),
-			!(days >= 1 && days <= 90) && 'A mandate lasts 1 to 90 days.'
+			!(Number.isInteger(days) && days >= 1 && days <= 90) && 'A mandate lasts 1 to 90 days.'
 		].filter(Boolean) as string[]
 	);
 	const until = $derived(terms.valid_until.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }));
 
 	async function create(ev: SubmitEvent) {
 		ev.preventDefault();
-		if (problems.length || !session.client || !session.user) return;
+		if (busy || problems.length || !session.client || !session.user) return;
 		busy = true;
 		error = '';
 		try {

@@ -1,0 +1,29 @@
+# Piegen design decisions
+
+This log records choices made during launch work. Each row includes the alternatives and the reason for the choice.
+
+| Decision | Other options considered | Why |
+| --- | --- | --- |
+| Launch as a simulated UPI sandbox | Live settlement, hosted Razorpay test credentials | Visitors can learn the control flow without connecting an account. Keep provider testing separate. |
+| Keep SvelteKit and the static build | Separate marketing site, server-rendered rewrite | One application can take a visitor from explanation to a signed session on the existing hosting setup. |
+| Lead with a working payment preview | A video, a grid of feature cards, a login-only first screen | People can see a spending rule change an outcome before creating a sandbox. |
+| Keep the key form visible for self-hosting, secondary on the hosted demo | Two equal calls to action, remove key login | A new visitor needs no credentials. Operators still need a direct path. |
+| Use a cut pie mark, dark ink, warm paper and yellow | Existing navy split screen, banking blue, neon dark theme | The slice refers to delegated budgets. Yellow identifies actions without appropriating a verdict colour. |
+| Retain local Anek Latin and tabular rupee figures | Remote fonts, a second display family | Local assets avoid another request destination and keep amounts aligned. |
+| Use a receipt-shaped preview with three selectable checkouts | Static screenshot, auto-playing carousel, live checkout before consent | A visitor chooses the example and sees a plain-language reason. The preview is illustrative and never sends a request. |
+| Open on the blocked request | Ordinary purchase, approval first | The hidden order explains why a gateway is useful. All three verdicts have text as well as colour. |
+| Put the demo first on hosted builds and keep sign-in first elsewhere | One landing page with inactive demo buttons | Both versions expose only actions available in that environment. |
+| Use a compact sidebar on desktop and wrapping navigation on phones | Hamburger menu, horizontal scroll | Approval counts and the other tools stay visible. |
+| Keep the signed starter limits visible and link to current balances | Infer a balance from recent events, static spending chart | The event feed is bounded and may omit older spending or refunds. |
+| Filter recent activity locally and leave complete history in Ledger | Server search, include every ledger event in the feed | The two views answer different questions. The result count only describes loaded decisions. |
+| Put PIN setup in a disclosure inside Approvals | Separate settings page, prompt during checkout | Users can set a PIN before it is needed. The form flags that a bank PIN would be inappropriate. |
+| Clear expired demo sessions and show a restart message | Silently create an account, keep reconnecting | A fresh mandate needs an intentional action. |
+| Support HTTPS origins and loopback HTTP only | Arbitrary URLs, fixed hosted gateway | Self-hosting still works. Plain HTTP elsewhere and redirects are excluded. |
+| Gate destructive resets with explicit operator configuration | Automatic resets on the demo flag alone, remove daily cleanup | Keep disposable sandboxes short-lived and require a deliberate storage choice. |
+| Retain local Compose port numbers and bind them to loopback | Remove host ports, publish to all interfaces | Existing host tooling can reach the stack without exposing it on the LAN. |
+| Distribute the starter terms across three steps and keep clock labels together | A dense first column, a separate tutorial | Phone and desktop checks showed an uneven footer and a time zone wrapping by itself. |
+| Require an explicit provider test switch | Discover keys from a nearby environment file | Local integration runs should be reproducible and avoid creating test records in an external account. |
+| Use the server-to-server test flow inside Compose | Embed a browser in the gateway image, require a desktop browser in the container | The shipped image is distroless. Browser checkout stays an optional host workflow. The container route requires provider enablement. |
+| Preserve the stored ML data and check cross-platform log values within one adjacent float | Regenerate the dataset on Windows, use a tolerance across the entire table | Only two log columns differed. All labels, amounts, other features, configuration and stored data remain exact. |
+| Select Go 1.27.5 in the workspace, modules, images and CI | Patch only the release image, keep the old local toolchain | Local checks found four standard library advisories. Selecting a patched compiler across build paths keeps development and release checks aligned. |
+| Drive the response-delay test on a virtual clock and give the mock checkout browser a separate cold-start allowance | Increase all timeouts, skip browser tests | The first test now isolates a late response after delivery. The second still requires an actual callback. Runtime payment deadlines stay unchanged. |

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27.5"
           cache: false
       - name: Format
         run: make fmt-check
@@ -24,7 +24,42 @@ jobs:
       - name: Test (race detector)
         run: make test
 
-          # Paste under `jobs:` in .github/workflows/ci.yml, next to `go:` and `database:`.
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ml/requirements.txt
+      - run: python -m pip install -r ml/requirements.txt
+      - run: python -m pytest -q
+        working-directory: ml
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Build self-hosted dashboard
+        run: npm run build
+      - name: Build public sandbox
+        env:
+          VITE_PIEGEN_DEMO: "on"
+          VITE_PIEGEN_GATEWAY_URL: https://piegen-gateway.onrender.com
+        run: npm run build
+
   mcp-server:
     runs-on: ubuntu-latest
     defaults:
@@ -62,7 +97,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27.5"
           cache: false
       - name: Migrations up/down and SQL tests
         run: bash gateway/db/run_sql_tests.sh
@@ -109,7 +144,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27.5"
           cache: false
       - name: Concurrency proof (10,000 interleavings per property, race detector, miniredis and Valkey)
         env:
@@ -139,7 +174,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27.5"
           cache: false
       - name: Build
         run: |
@@ -155,12 +190,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version: "1.27.5"
           cache: false
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
-          for m in gateway railsim; do (cd $m && "$(go env GOPATH)/bin/govulncheck" ./...); done
+          for m in gateway railsim learn/warmup; do (cd $m && "$(go env GOPATH)/bin/govulncheck" ./...); done
 
   npm-audit:
     runs-on: ubuntu-latest

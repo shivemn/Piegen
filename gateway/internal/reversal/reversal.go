@@ -213,7 +213,7 @@ func (s *Service) ApplyRefund(ctx context.Context, rf rail.Refund) error {
 		AmountPaise   int64  `json:"amount_paise"`
 		BankReference string `json:"bank_reference,omitempty"`
 		RequestedVia  string `json:"requested_via"`
-	}{job.Intent.ID, string(domain.EventReversed), s.railName(), rf.ID, rf.TxnID, int64(rf.Amount), rf.BankReference, string(job.Via)})
+	}{job.Intent.ID, string(domain.EventReversed), s.railName(rf), rf.ID, rf.TxnID, int64(rf.Amount), rf.BankReference, string(job.Via)})
 	rec, moved, err := s.Store.Done(ctx, job.Intent.ID, rf.ID, payload, s.now())
 	if err != nil {
 		return err
@@ -305,7 +305,10 @@ func (s *Service) wait(ctx context.Context, job Job, d time.Duration) (Job, erro
 	return job, nil
 }
 
-func (s *Service) railName() string {
+func (s *Service) railName(rf rail.Refund) string {
+	if rf.Rail != "" {
+		return rf.Rail
+	}
 	if s.RailName != "" {
 		return s.RailName
 	}

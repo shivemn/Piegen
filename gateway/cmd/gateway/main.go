@@ -8,6 +8,12 @@
 //	PIEGEN_RAIL_URL       the UPI simulator's URL; without it, authorised payments are not sent
 //	PIEGEN_WEBHOOK_SECRET HMAC secret the simulator signs webhooks with (required with PIEGEN_RAIL_URL)
 //	PIEGEN_PAYER_VPA      the account payments leave from (default user@piegen, the simulator's demo payer)
+//	PIEGEN_RAZORPAY_KEY_ID, PIEGEN_RAZORPAY_KEY_SECRET  Razorpay test-mode keys: pay PIEGEN_RAZORPAY_MERCHANTS over Razorpay
+//	PIEGEN_RAZORPAY_MERCHANTS  the payees Razorpay serves, as vpa|name|category;... (default grocer@okaxis|Kirana Mart|groceries)
+//	PIEGEN_RAZORPAY_FLOW  checkout (default: pay Payment Links in headless Chrome; needs Chrome or Edge, or
+//	                      PIEGEN_CHROME) | s2s (the server-to-server API, which Razorpay enables on request)
+//	PIEGEN_RAZORPAY_WEBHOOK_SECRET  the secret of the webhook pointed at /v1/rail/razorpay/webhooks (optional: without
+//	                      it, Razorpay results are read by polling)
 //	PIEGEN_RECEIPT_KEY    base64 Ed25519 seed that signs receipts (piegen-keygen's private_seed);
 //	                      without it a throwaway key is used and old receipts stop verifying on restart
 //	PIEGEN_APPROVAL_TTL   how long a parked payment waits for its user (default 10m; under the 15m budget hold)
@@ -69,7 +75,10 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
 	"github.com/shivemn/piegen/gateway/internal/push"
+	"github.com/shivemn/piegen/gateway/internal/rail"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
+	"github.com/shivemn/piegen/gateway/internal/rail/razorpay"
+	"github.com/shivemn/piegen/gateway/internal/rail/razorpay/checkout"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/reconcile"
 	"github.com/shivemn/piegen/gateway/internal/reversal"
@@ -87,7 +96,7 @@ func main() {
 	// Every log line goes through the redactor: these values, passwords in
 	// connection URLs, and known secret patterns never reach the log.
 	secrets := []string{os.Getenv("PIEGEN_WEBHOOK_SECRET"), os.Getenv("PIEGEN_RECEIPT_KEY"), os.Getenv("PIEGEN_VAPID_PRIVATE_KEY"),
-		os.Getenv("PIEGEN_DEMO_SECRET")}
+		os.Getenv("PIEGEN_DEMO_SECRET"), os.Getenv("PIEGEN_RAZORPAY_KEY_SECRET"), os.Getenv("PIEGEN_RAZORPAY_WEBHOOK_SECRET")}
 	secrets = append(secrets, logging.SecretsFromURL(os.Getenv("PIEGEN_DATABASE_URL"))...)
 	secrets = append(secrets, logging.SecretsFromURL(os.Getenv("PIEGEN_REDIS_URL"))...)
 	log := logging.New(os.Stdout, secrets...)
@@ -111,6 +120,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		addr = ":8080"
 	}
 	demoOn := os.Getenv("PIEGEN_DEMO") == "on"
+	if demoOn {
+		if err := checkDemoConfig(log); err != nil {
+			return err
+		}
+	}
+	var ready func(context.Context) error
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
@@ -141,6 +156,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return err
 		}
 		defer rdb.Close()
+		ready = func(ctx context.Context) error {
+			if err := conn.PingContext(ctx); err != nil {
+				return err
+			}
+			return rdb.Ping(ctx).Err()
+		}
 
 		if demoOn {
 			// The public demo starts each day empty.
@@ -249,12 +270,20 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		rec := &reconcile.Reconciler{Store: store.Reconcile{DB: conn}, Decider: decider, Budget: budgets, Notifier: deps.Push,
 			HoldTTL: budgets.HoldTTL(), Log: log}
-		if railURL := os.Getenv("PIEGEN_RAIL_URL"); railURL != "" {
-			secret := os.Getenv("PIEGEN_WEBHOOK_SECRET")
-			if len(secret) < 16 {
-				return fmt.Errorf("PIEGEN_WEBHOOK_SECRET must be at least 16 characters when PIEGEN_RAIL_URL is set")
-			}
-			client := &railsim.Client{BaseURL: railURL}
+		sim, rzp, err := rails(log)
+		if err != nil {
+			return err
+		}
+		var client rail.Full
+		switch {
+		case sim != nil && rzp != nil:
+			client = &rail.Router{Default: sim, Others: []rail.Full{rzp}}
+		case sim != nil:
+			client = sim
+		case rzp != nil:
+			client = rzp
+		}
+		if client != nil {
 			decider.Merchants = &merchants.Directory{Source: client}
 			payer := envOr("PIEGEN_PAYER_VPA", "user@piegen")
 			svc := &payments.Service{
@@ -268,18 +297,25 @@ func run(ctx context.Context, log *slog.Logger) error {
 			deps.Approvals.Payments = svc
 			rec.Payments = svc
 			rec.Reversals = deps.Reversals
-			deps.RailWebhook = &railsim.Webhook{Secret: []byte(secret), Apply: svc.Apply, ApplyRefund: deps.Reversals.ApplyRefund, Log: log}
-			if every := envOr("PIEGEN_DRILL_EVERY", "168h"); every != "off" {
+			if sim != nil {
+				deps.RailWebhook = &railsim.Webhook{Secret: []byte(os.Getenv("PIEGEN_WEBHOOK_SECRET")), Apply: svc.Apply,
+					ApplyRefund: deps.Reversals.ApplyRefund, Log: log}
+			}
+			if secret := os.Getenv("PIEGEN_RAZORPAY_WEBHOOK_SECRET"); rzp != nil && secret != "" {
+				deps.RazorpayWebhook = &razorpay.Webhook{Secret: []byte(secret), Client: rzp, Apply: svc.Apply,
+					ApplyRefund: deps.Reversals.ApplyRefund, Log: log}
+			}
+			if every := envOr("PIEGEN_DRILL_EVERY", "168h"); every != "off" && sim != nil {
 				d, err := time.ParseDuration(every)
 				if err != nil || d < time.Minute {
 					return fmt.Errorf("PIEGEN_DRILL_EVERY: want a duration of at least 1m or \"off\", got %q", every)
 				}
-				drill := &reversal.Drill{Rail: client, Store: reversals, PayerVPA: payer, Every: d, Log: log}
+				drill := &reversal.Drill{Rail: sim, Store: reversals, PayerVPA: payer, Every: d, Log: log} // the simulator's drill payee
 				go drill.Run(ctx, min(d, time.Hour))
 				log.Info("refund drill scheduled", "every", d)
 			}
 		} else {
-			log.Warn("PIEGEN_RAIL_URL is not set: authorised payments are not sent to a rail")
+			log.Warn("no rail is set (PIEGEN_RAIL_URL or PIEGEN_RAZORPAY_KEY_ID): authorised payments are not sent")
 		}
 		deps.Metrics = apiMetrics
 		if demoOn {
@@ -320,7 +356,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if demoSvc != nil {
 		h = demoSvc.Middleware(h)
 	}
-	h = tracer.Middleware(h)
+	h = tracer.Middleware(server.WithReadiness(h, ready))
 	err := server.Run(ctx, addr, h, 10*time.Second, log)
 	if cause := context.Cause(ctx); errors.Is(cause, demo.ErrNightlyReset) {
 		return cause // exit, so the platform restarts the gateway into a fresh day
@@ -373,6 +409,68 @@ func receiptSigner(log *slog.Logger) (*receipt.Signer, error) {
 	}
 	log.Info("receipt key", "key_id", s.KeyID())
 	return s, nil
+}
+
+// rails builds the simulator's client (PIEGEN_RAIL_URL) and Razorpay's
+// (PIEGEN_RAZORPAY_KEY_ID), each nil when it isn't configured.
+func rails(log *slog.Logger) (*railsim.Client, *razorpay.Client, error) {
+	var sim *railsim.Client
+	if u := os.Getenv("PIEGEN_RAIL_URL"); u != "" {
+		if len(os.Getenv("PIEGEN_WEBHOOK_SECRET")) < 16 {
+			return nil, nil, fmt.Errorf("PIEGEN_WEBHOOK_SECRET must be at least 16 characters when PIEGEN_RAIL_URL is set")
+		}
+		sim = &railsim.Client{BaseURL: u}
+	}
+	id := os.Getenv("PIEGEN_RAZORPAY_KEY_ID")
+	if id == "" {
+		return sim, nil, nil
+	}
+	if !strings.HasPrefix(id, "rzp_test_") {
+		return nil, nil, fmt.Errorf("PIEGEN_RAZORPAY_KEY_ID must be a test-mode key (rzp_test_...): this rail never moves real money")
+	}
+	secret := os.Getenv("PIEGEN_RAZORPAY_KEY_SECRET")
+	if secret == "" {
+		return nil, nil, fmt.Errorf("PIEGEN_RAZORPAY_KEY_SECRET is required with PIEGEN_RAZORPAY_KEY_ID")
+	}
+	ms, err := parseMerchants(envOr("PIEGEN_RAZORPAY_MERCHANTS", "grocer@okaxis|Kirana Mart|groceries"))
+	if err != nil {
+		return nil, nil, err
+	}
+	rzp := &razorpay.Client{KeyID: id, KeySecret: secret, BaseURL: os.Getenv("PIEGEN_RAZORPAY_URL"), Merchants: ms,
+		Referer: envOr("PIEGEN_PUBLIC_URL", envOr("RENDER_EXTERNAL_URL", "")), Log: log}
+	switch flow := envOr("PIEGEN_RAZORPAY_FLOW", "checkout"); flow {
+	case "checkout":
+		rzp.Checkout = &checkout.Payer{Log: log}
+	case "s2s":
+	default:
+		return nil, nil, fmt.Errorf("PIEGEN_RAZORPAY_FLOW: want checkout or s2s, got %q", flow)
+	}
+	vpas := make([]string, len(ms))
+	for i, m := range ms {
+		vpas[i] = m.VPA
+	}
+	log.Info("razorpay test mode on", "merchants", strings.Join(vpas, ","), "flow", envOr("PIEGEN_RAZORPAY_FLOW", "checkout"),
+		"webhooks", os.Getenv("PIEGEN_RAZORPAY_WEBHOOK_SECRET") != "")
+	return sim, rzp, nil
+}
+
+// parseMerchants reads vpa|name|category;vpa|name|category.
+func parseMerchants(s string) ([]rail.Payee, error) {
+	var out []rail.Payee
+	for _, item := range strings.Split(s, ";") {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
+		}
+		f := strings.Split(item, "|")
+		if len(f) != 3 || !strings.Contains(f[0], "@") || f[2] == "" {
+			return nil, fmt.Errorf("PIEGEN_RAZORPAY_MERCHANTS: want vpa|name|category, got %q", item)
+		}
+		out = append(out, rail.Payee{VPA: strings.TrimSpace(f[0]), Name: strings.TrimSpace(f[1]), Category: strings.TrimSpace(f[2])})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("PIEGEN_RAZORPAY_MERCHANTS lists no merchants")
+	}
+	return out, nil
 }
 
 func envOr(key, def string) string {
@@ -458,4 +556,34 @@ func demoService(conn *sql.DB, rdb redis.UniversalClient, log *slog.Logger) (*de
 	log.Info("public demo on", "shops", shops, "ip_header", os.Getenv("PIEGEN_CLIENT_IP_HEADER"))
 	return &demo.Service{DB: conn, Redis: rdb, Secret: []byte(secret), ShopsURL: shops,
 		IPHeader: os.Getenv("PIEGEN_CLIENT_IP_HEADER"), Log: log}, nil
+}
+
+// Check destructive demo settings before opening either data store.
+func checkDemoConfig(log *slog.Logger) error {
+	if os.Getenv("PIEGEN_DEMO_RESET") != "dedicated-stores" {
+		return errors.New("demo reset disabled: set PIEGEN_DEMO_RESET=dedicated-stores only for disposable Postgres and Redis databases")
+	}
+	for _, key := range []string{"PIEGEN_DATABASE_URL", "PIEGEN_REDIS_URL", "PIEGEN_RAIL_URL", "PIEGEN_RECEIPT_KEY"} {
+		if strings.TrimSpace(os.Getenv(key)) == "" {
+			return fmt.Errorf("demo requires %s", key)
+		}
+	}
+	if os.Getenv("PIEGEN_MIGRATE") == "false" || os.Getenv("PIEGEN_RAZORPAY_KEY_ID") != "" {
+		return errors.New("demo requires migrations and the simulator alone")
+	}
+	if _, err := demoService(nil, nil, log); err != nil {
+		return err
+	}
+	if _, _, err := rails(log); err != nil {
+		return err
+	}
+	if _, err := receiptSigner(log); err != nil {
+		return err
+	}
+	if os.Getenv("PIEGEN_VAPID_PRIVATE_KEY") != "" {
+		if _, err := vapidKey(log); err != nil {
+			return err
+		}
+	}
+	return nil
 }

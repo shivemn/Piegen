@@ -4,6 +4,13 @@
 	import { rupees } from '#lib/money.js';
 	import { reason } from '#lib/reasons.js';
 
+	let filter = $state('');
+	let search = $state('');
+	const visible = $derived(feed.rows.filter((r) =>
+		(!filter || r.verdict === filter) &&
+		[r.payee, r.id, r.agent, r.purpose].some((field) => field?.toLowerCase().includes(search.trim().toLowerCase()))
+	));
+
 	const rule: Record<string, string> = { allow: 'border-allow', require_approval: 'border-ask', deny: 'border-deny' };
 	const stateText: Record<string, string> = {
 		authorised: 'Paying', submitted: 'Paying', pending_check: 'Checking with the bank', settled: 'Paid',
@@ -34,9 +41,20 @@
 		{feed.status === 'live' ? 'No payments yet. When one of your agents asks to pay, it appears here.' : 'Connecting to the gateway…'}
 	</p>
 {:else}
-	<ol class="mt-8 space-y-2.5" aria-label="Decisions, newest first">
-		{#each feed.rows as r (r.id)}
-			<li class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-5 gap-y-1 border-l-4 {rule[r.verdict] ?? 'border-line'} bg-white px-4 py-3
+	<div class="mt-6 flex flex-wrap items-center gap-3">
+		<input type="search" class="min-w-0 flex-1 rounded-lg border border-line bg-white px-4 py-2" aria-label="Search recent payments" placeholder="Find a payee, agent or payment" bind:value={search}/>
+		<select aria-label="Decision" class="rounded-lg border border-line bg-white px-3 py-2" bind:value={filter}>
+			<option value="">All decisions</option>
+			<option value="allow">Allowed</option>
+			<option value="require_approval">Asked for approval</option>
+			<option value="deny">Denied</option>
+		</select>
+		<span class="text-sm text-slate" role="status">{visible.length} of {feed.rows.length} recent</span>
+	</div>
+	{#if !visible.length}<p class="mt-4">No matching payments. <button class="underline" onclick={() => {filter = ''; search = '';}}>Clear filters</button></p>{/if}
+	<ol class="mt-5 space-y-2.5" aria-label="Decisions, newest first">
+		{#each visible as r (r.id)}
+			<li class="grid grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-1 border-l-4 {rule[r.verdict] ?? 'border-line'} bg-white px-4 py-3
 				sm:grid-cols-[7.5rem_minmax(0,1fr)_auto] {r.fresh ? 'arrive' : ''}" data-intent={r.id}>
 				<span class="amount pt-0.5 text-[2rem]">{rupees(r.paise)}</span>
 				<span class="min-w-0">
@@ -46,8 +64,9 @@
 						<span class="mt-1 block text-sm">{r.reasons.map(reason).join('. ')}.</span>
 					{/if}
 				</span>
-				<span class="col-start-2 text-sm sm:col-start-3 sm:row-start-1 sm:text-right">
+				<span class="text-sm sm:col-start-3 sm:row-start-1 sm:text-right">
 					<Verdict verdict={r.verdict} />{#if r.latencyMs !== undefined}<span class="text-slate"> in {ms(r.latencyMs)} ms</span>{/if}
+					{#if r.state === 'pending_approval'}<a href="/approvals" class="block font-semibold underline">Review payment →</a>{/if}
 					<span class="block text-slate">{stateText[r.state] ?? r.state}</span>
 					{#if r.decidedAt !== undefined}
 						<span class="block text-slate" title="Time from the decision to this screen">

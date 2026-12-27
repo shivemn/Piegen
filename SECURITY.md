@@ -9,13 +9,15 @@ The threat model, and the test behind each mitigation, are in [docs/design.md](d
 | Secret | Who holds it | Never |
 | --- | --- | --- |
 | An agent's Ed25519 key | The MCP server's environment or key file (`PIEGEN_AGENT_KEY_FILE`) | Sent anywhere; the gateway stores only the public key |
-| A user's Ed25519 key | The user's browser: a non-extractable WebCrypto key in IndexedDB | Readable by page scripts, or sent to the gateway |
+| A user's Ed25519 key | The user's browser: a non-extractable WebCrypto key in IndexedDB | Exported as raw private key bytes or sent to the gateway |
 | `PIEGEN_RECEIPT_KEY` | The gateway | Logged; receipts carry only its public key ID |
 | `PIEGEN_WEBHOOK_SECRET` | The gateway and the rail | Logged; webhooks are checked with a constant-time HMAC compare |
 | `PIEGEN_VAPID_PRIVATE_KEY` | The gateway | Logged |
 | Database and Redis passwords | The gateway's connection URLs | Logged |
 | Approval PINs | Postgres, as salted PBKDF2-SHA256 hashes, compared in constant time | Stored or logged in clear |
 | One-time approval links | The push notification | Usable twice, or after the approval expires |
+
+Scripts running on the dashboard origin can ask a non-extractable key to sign. Keep that origin dedicated to the dashboard, preserve its content security policy, and sign out before leaving a shared device.
 
 Local and CI values are throwaway values, marked as such where they appear. `.env` files, `.piegen-demo/` key folders and load-test runs are git-ignored.
 

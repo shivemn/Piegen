@@ -64,3 +64,27 @@ func Run(ctx context.Context, addr string, h http.Handler, grace time.Duration, 
 	log.Info("shutting down", "grace", grace)
 	return srv.Shutdown(shutdownCtx)
 }
+
+// WithReadiness keeps liveness independent from dependencies. Never send
+// database or cache errors to the public health endpoint.
+func WithReadiness(next http.Handler, check func(context.Context) error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/readyz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if check == nil || check(ctx) != nil {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+}

@@ -13,14 +13,49 @@
 	let done = $state<{ id: string; text: string }[]>([]);
 	let now = $state(Date.now());
 
-	const load = () =>
-		session.client
-			?.approvals()
-			.then((a) => (items = a.filter((x) => x.status === 'pending')))
-			.catch((e) => (error = e.message));
+	let generation = 0;
+	async function load() {
+		const client = session.client;
+		if (!client) return;
+		const pending = ++generation;
+		try {
+			const data = await client.approvals();
+			if (pending !== generation) return;
+			items = data.filter((x) => x.status === 'pending');
+			error = '';
+		} catch (e) {
+			if (pending === generation) error = (e as Error).message;
+		}
+	}
+
+	let current = $state('');
+	let next = $state('');
+	let confirm = $state('');
+	let saving = $state(false);
+	let pinMessage = $state('');
+	async function savePIN(event: SubmitEvent) {
+		event.preventDefault();
+		if (!session.client || saving) return;
+		if (next !== confirm) {
+			pinMessage = 'The new PINs do not match.';
+			return;
+		}
+		saving = true;
+		pinMessage = '';
+		try {
+			await session.client.setPIN(next, current);
+			pinMessage = 'Approval PIN saved.';
+		} catch (e) {
+			pinMessage = (e as Error).message;
+		} finally {
+			saving = false;
+			current = next = confirm = '';
+		}
+	}
 
 	// Reload whenever the stream reports a payment waiting or decided.
 	$effect(() => {
+		void feed.status;
 		void feed.waiting;
 		void feed.rows.length;
 		load();
@@ -42,19 +77,22 @@
 			if (approve) await session.client.approve(a.intent_id, a.step_up ? pins[a.intent_id] : undefined);
 			else await session.client.deny(a.intent_id);
 			done = [{ id: a.intent_id, text: `${approve ? 'Approved' : 'Denied'} ${rupees(a.amount_paise)} to ${a.payee_vpa}.` }, ...done].slice(0, 5);
+			generation++;
 			items = items?.filter((x) => x.intent_id !== a.intent_id) ?? null;
+			void load();
 		} catch (e) {
 			const err = e as ApiError;
 			rowError[a.intent_id] = err.message;
 			if (err.code === 'already_decided' || err.code === 'approval_expired') load();
 		} finally {
 			delete busy[a.intent_id];
+			delete pins[a.intent_id];
 		}
 	}
 
 	function left(iso: string) {
 		const s = Math.max(0, Math.round((Date.parse(iso) - now) / 1000));
-		return s === 0 ? 'Expiring' : s < 60 ? `${s}s left` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')}s left`;
+		return s === 0 ? 'Expired' : s < 60 ? `${s}s left` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')}s left`;
 	}
 </script>
 
@@ -70,7 +108,7 @@
 {/if}
 
 {#if error}
-	<p class="mt-8 border-l-4 border-deny bg-white px-4 py-3 text-deny" role="alert">{error}</p>
+	<p class="mt-8 border-l-4 border-deny bg-white px-4 py-3 text-deny" role="alert">{error} <button class="underline" onclick={load}>Retry</button></p>
 {:else if items === null}
 	<p class="mt-8 text-slate">Loading…</p>
 {:else if items.length === 0}
@@ -100,11 +138,11 @@
 						</label>
 					{/if}
 					<button class="rounded-md bg-ink px-4 py-2.5 font-semibold text-paper hover:bg-ink-soft disabled:opacity-60"
-						disabled={!!busy[a.intent_id]} onclick={() => decide(a, true)}>
+						disabled={!!busy[a.intent_id] || Date.parse(a.expires_at) <= now} onclick={() => decide(a, true)}>
 						{busy[a.intent_id] === 'approve' ? 'Approving…' : `Approve ${rupees(a.amount_paise)}`}
 					</button>
 					<button class="rounded-md border border-deny px-4 py-2.5 font-semibold text-deny hover:bg-deny/5 disabled:opacity-60"
-						disabled={!!busy[a.intent_id]} onclick={() => decide(a, false)}>
+						disabled={!!busy[a.intent_id] || Date.parse(a.expires_at) <= now} onclick={() => decide(a, false)}>
 						{busy[a.intent_id] === 'deny' ? 'Denying…' : 'Deny'}
 					</button>
 				</div>
@@ -113,3 +151,21 @@
 		{/each}
 	</ul>
 {/if}
+
+<details class="mt-8 rounded-xl border border-line bg-white p-5">
+	<summary class="cursor-pointer font-semibold">Set or change your approval PIN</summary>
+	<p class="mt-2 text-slate">Use 4 to 8 digits for approvals in Piegen. Never use your bank or UPI PIN.</p>
+	<form class="mt-4 grid gap-4 sm:grid-cols-3" onsubmit={savePIN}>
+		<label>Current PIN (if set)
+			<input class="mt-1 block w-full rounded-md border border-line p-2" type="password" inputmode="numeric" autocomplete="off" pattern={'[0-9]{4,8}'} maxlength="8" bind:value={current} />
+		</label>
+		<label>New PIN
+			<input class="mt-1 block w-full rounded-md border border-line p-2" type="password" inputmode="numeric" autocomplete="off" pattern={'[0-9]{4,8}'} maxlength="8" required bind:value={next} />
+		</label>
+		<label>Repeat new PIN
+			<input class="mt-1 block w-full rounded-md border border-line p-2" type="password" inputmode="numeric" autocomplete="off" pattern={'[0-9]{4,8}'} maxlength="8" required bind:value={confirm} />
+		</label>
+		<button disabled={saving} class="rounded-md bg-ink p-2 font-semibold text-paper">{saving ? 'Saving…' : 'Save PIN'}</button>
+		<p role="status" class="sm:col-span-2">{pinMessage}</p>
+	</form>
+</details>

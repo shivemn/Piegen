@@ -188,14 +188,14 @@ func limitErr(err error) error {
 func (s *Service) allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
 	slot := s.now().Unix() / int64(window.Seconds())
 	k := fmt.Sprintf("demo:%s:%d", key, slot)
-	n, err := s.Redis.Incr(ctx, k).Result()
-	if err != nil {
+	// Expiry and increment must survive process interruption together.
+	pipe := s.Redis.TxPipeline()
+	n := pipe.Incr(ctx, k)
+	pipe.Expire(ctx, k, window+time.Minute)
+	if _, err := pipe.Exec(ctx); err != nil {
 		return false, err
 	}
-	if n == 1 {
-		s.Redis.Expire(ctx, k, window+time.Minute)
-	}
-	return n <= int64(limit), nil
+	return n.Val() <= int64(limit), nil
 }
 
 // ClientIP is the visitor's address: from IPHeader when set (the platform's
@@ -233,6 +233,10 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		ok, err := s.allow(r.Context(), "req:ip:"+s.ClientIP(r), limit, time.Minute)
 		if err != nil {
 			s.log().Warn("demo rate limit unavailable", "err", err)
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, "demo temporarily unavailable", http.StatusServiceUnavailable)
+			return
 		} else if !ok {
 			w.Header().Set("Retry-After", "60")
 			w.Header().Set("Content-Type", "application/json")

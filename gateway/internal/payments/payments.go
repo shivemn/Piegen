@@ -80,7 +80,7 @@ func (s *Service) Submit(ctx context.Context, rec intents.Record) (intents.Recor
 		ClientRef: rec.ID, PayerVPA: s.PayerVPA, PayeeVPA: rec.PayeeVPA, Amount: rec.Amount, Note: rec.Purpose,
 	})
 	if rej, ok := rail.AsRejected(err); ok {
-		s.log().Info("rail rejected payment", "intent", rec.ID, "code", rej.Code)
+		s.log().Info("rail rejected payment", "intent", rec.ID, "code", rej.Code, "message", rej.Message)
 		return s.finish(ctx, rec, rail.Txn{ClientRef: rec.ID, PayeeVPA: rec.PayeeVPA, Amount: rec.Amount,
 			Status: rail.Failed, FailureCode: rej.Code})
 	}
@@ -157,7 +157,7 @@ func (s *Service) finish(ctx context.Context, rec intents.Record, tx rail.Txn) (
 		PayeeVPA      string `json:"payee_vpa"`
 		BankReference string `json:"bank_reference,omitempty"`
 		FailureCode   string `json:"failure_code,omitempty"`
-	}{rec.ID, string(ev), s.Rail.Name(), tx.ID, int64(rec.Amount), rec.PayeeVPA, tx.BankReference, tx.FailureCode})
+	}{rec.ID, string(ev), railName(s.Rail, tx), tx.ID, int64(rec.Amount), rec.PayeeVPA, tx.BankReference, tx.FailureCode})
 
 	cur, moved, err := s.Store.Finish(ctx, rec.ID, to, tx.ID, payload, s.now())
 	if err != nil {
@@ -224,4 +224,13 @@ func (s *Service) log() *slog.Logger {
 		return s.Log
 	}
 	return slog.Default()
+}
+
+// railName is the rail that moved tx: the one a Router chose, or the
+// service's own rail.
+func railName(r rail.Rail, tx rail.Txn) string {
+	if tx.Rail != "" {
+		return tx.Rail
+	}
+	return r.Name()
 }

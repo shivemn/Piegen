@@ -5,6 +5,8 @@ The demo runs on free tiers:
 - **Neon:** Postgres.
 - **Cloudflare Pages:** the dashboard.
 
+**Upgrade step before deployment** — Provision disposable Postgres and Redis databases exclusive to this demo. Verify their identities and set `PIEGEN_DEMO_RESET=dedicated-stores` in the gateway environment. This explicitly authorizes daily deletion of the entire public schema and Redis database, including first startup. Never point this mode at shared data. Keep one gateway replica and stop the old process before a reset. The database lock serializes reset attempts but cannot coordinate traffic to an older replica or make Redis and Postgres one transaction. Keep Razorpay test settings separate. The gateway checks Postgres and Redis at `/readyz`, while `/healthz` checks the process alone.
+
 With `PIEGEN_DEMO=on`, the gateway adds the things a public demo needs:
 
 - **Sandboxes.** `POST /v1/demo/sandboxes` takes a public key the visitor's browser made, and creates a user and a shopping agent for it. The browser then signs the starter mandate itself. The agent's key is derived from `PIEGEN_DEMO_SECRET` and never leaves the gateway.

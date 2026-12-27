@@ -21,7 +21,7 @@ func demoRoutes(mux *http.ServeMux, d Deps, user func(http.HandlerFunc) http.Han
 		var in struct {
 			PublicKey string `json:"public_key"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+		if err := decodeOne(json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)), &in); err != nil {
 			writeJSON(w, http.StatusBadRequest, errBody("bad_request", "send {\"public_key\": \"<base64>\"}"))
 			return
 		}
@@ -42,7 +42,7 @@ func demoRoutes(mux *http.ServeMux, d Deps, user func(http.HandlerFunc) http.Han
 		var in struct {
 			Scenario string `json:"scenario"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+		if err := decodeOne(json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)), &in); err != nil {
 			writeDemoErr(w, demo.ErrScenario)
 			return
 		}

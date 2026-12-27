@@ -1,6 +1,6 @@
 // Package rail is how the gateway moves money. A Rail submits payments and
-// reports their status; the UPI simulator is the first one, and Razorpay's
-// test mode is the second (task 52).
+// reports their status. The UPI simulator is one; Razorpay's test mode is
+// the other. A Router sends each payment to the rail that serves its payee.
 package rail
 
 import (
@@ -41,6 +41,7 @@ type Txn struct {
 	FailureCode   string
 	BankReference string // like a UPI RRN, set on success
 	UpdatedAt     time.Time
+	Rail          string // which rail, when a Router chose it; empty means the Rail's Name()
 }
 
 // Rail submits payments and reads their status.
@@ -83,6 +84,7 @@ type Refund struct {
 	FailureCode   string
 	BankReference string
 	UpdatedAt     time.Time
+	Rail          string // which rail, when a Router chose it
 }
 
 // Refunder gives settled payments back. Rails that support undo implement

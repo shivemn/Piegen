@@ -12,6 +12,11 @@
 // PIEGEN_WEBHOOK_URL=http://127.0.0.1:18080/v1/rail/webhooks and
 // PIEGEN_WEBHOOK_SECRET=e2e-webhook-secret-0123, then set
 // PIEGEN_TEST_RAILSIM_URL (e.g. http://127.0.0.1:8090).
+//
+// The parity suite (rails_parity_integration_test.go) runs the same
+// payments on the simulator and on Razorpay: a fake of Razorpay's test mode
+// by default. Provider test mode requires PIEGEN_TEST_RAZORPAY=on and
+// explicit PIEGEN_TEST_RAZORPAY_KEY_ID and PIEGEN_TEST_RAZORPAY_KEY_SECRET.
 package e2e
 
 import (
@@ -24,6 +29,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -52,7 +58,11 @@ import (
 	"github.com/shivemn/piegen/gateway/internal/pipeline"
 	"github.com/shivemn/piegen/gateway/internal/policy"
 	"github.com/shivemn/piegen/gateway/internal/push"
+	"github.com/shivemn/piegen/gateway/internal/rail"
 	"github.com/shivemn/piegen/gateway/internal/rail/railsim"
+	"github.com/shivemn/piegen/gateway/internal/rail/razorpay"
+	"github.com/shivemn/piegen/gateway/internal/rail/razorpay/checkout"
+	"github.com/shivemn/piegen/gateway/internal/rail/razorpay/razorpaytest"
 	"github.com/shivemn/piegen/gateway/internal/receipt"
 	"github.com/shivemn/piegen/gateway/internal/reversal"
 	"github.com/shivemn/piegen/gateway/internal/risk"
@@ -80,11 +90,33 @@ type env struct {
 	nonce     atomic.Int64
 	live      bool // a real simulator, not the fake
 	railAddr  string
+	on        railKind
+	patience  time.Duration // how long waitFor waits
 }
+
+// railKind is the rail a test env pays over.
+type railKind string
+
+const (
+	onRailsim      railKind = "railsim"           // the simulator (a fake of it, or PIEGEN_TEST_RAILSIM_URL)
+	onRazorpay     railKind = "razorpay"          // a fake of Razorpay's test mode, paid server to server
+	onCheckout     railKind = "razorpay-checkout" // the same fake, paid through Payment Links and checkout
+	onRazorpayLive railKind = "razorpay-live"     // Razorpay's test mode itself
+)
+
+// railMerchants are the mandate's payees as Razorpay merchants. nobody@ybl
+// is in the mandate but not on the rail.
+var railMerchants = []rail.Payee{{VPA: "dairy@ybl", Name: "Dairy", Category: "groceries"},
+	{VPA: "pharmacy@okhdfc", Name: "Pharmacy", Category: "pharmacy"}}
 
 func (e *env) railURL() string { return e.railAddr }
 
 func setup(t *testing.T) *env {
+	t.Helper()
+	return setupOn(t, onRailsim)
+}
+
+func setupOn(t *testing.T, on railKind) *env {
 	t.Helper()
 	ctx := context.Background()
 	url := os.Getenv("PIEGEN_TEST_DATABASE_URL")
@@ -132,28 +164,72 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, db: conn, redis: mr, budgets: budgets, agentID: "agt_shopper", key: key, users: users}
-	webhook := &railsim.Webhook{Secret: []byte(webhookSecret)}
+	e := &env{t: t, db: conn, redis: mr, budgets: budgets, agentID: "agt_shopper", key: key, users: users,
+		on: on, patience: 5 * time.Second}
 	gw := httptest.NewUnstartedServer(nil)
 
-	railURL := os.Getenv("PIEGEN_TEST_RAILSIM_URL")
-	if railURL != "" {
-		e.live = true
-		gw.Listener.Close()
-		l, err := net.Listen("tcp", "127.0.0.1:18080")
-		if err != nil {
-			t.Fatal(err)
+	var r interface {
+		rail.Rail
+		rail.Refunder
+	}
+	var simHook *railsim.Webhook
+	var rzpHook *razorpay.Webhook
+	switch on {
+	case onRailsim:
+		railURL := os.Getenv("PIEGEN_TEST_RAILSIM_URL")
+		if railURL != "" {
+			e.live = true
+			gw.Listener.Close()
+			l, err := net.Listen("tcp", "127.0.0.1:18080")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gw.Listener = l
+		} else {
+			e.rail = &railSwitches{}
+			railURL = fakeRail(t, func() string { return gw.URL }, e.rail)
 		}
-		gw.Listener = l
-	} else {
-		e.rail = &railSwitches{}
-		railURL = fakeRail(t, func() string { return gw.URL }, e.rail)
+		e.railAddr = railURL
+		r = &railsim.Client{BaseURL: railURL}
+		simHook = &railsim.Webhook{Secret: []byte(webhookSecret)}
+	case onRazorpay, onCheckout:
+		f := razorpaytest.New(t)
+		f.WebhookURL = func() string { return gw.URL + "/v1/rail/razorpay/webhooks" }
+		c := &razorpay.Client{KeyID: razorpaytest.Key, KeySecret: razorpaytest.Secret, BaseURL: f.URL,
+			Merchants: railMerchants, Wait: -1}
+		if on == onCheckout {
+			c.Checkout = razorpaytest.Payer{}
+		}
+		r = c
+		rzpHook = &razorpay.Webhook{Secret: []byte(f.WebhookSecret), Client: c}
+	case onRazorpayLive:
+		if os.Getenv("PIEGEN_TEST_RAZORPAY") != "on" {
+			t.Skip("external provider tests disabled")
+		}
+		id, secret := os.Getenv("PIEGEN_TEST_RAZORPAY_KEY_ID"), os.Getenv("PIEGEN_TEST_RAZORPAY_KEY_SECRET")
+		if id == "" || secret == "" {
+			t.Fatal("external tests require explicit PIEGEN_TEST_RAZORPAY_KEY_ID and PIEGEN_TEST_RAZORPAY_KEY_SECRET")
+		}
+		if len(id) < 9 || id[:9] != "rzp_test_" {
+			t.Fatal("PIEGEN_TEST_RAZORPAY_KEY_ID must be a test-mode key")
+		}
+		// No webhooks reach a test on this machine: the client polls. Payments
+		// go through checkout in headless Chrome, unless the account has
+		// server-to-server payments (PIEGEN_TEST_RAZORPAY_FLOW=s2s).
+		c := &razorpay.Client{KeyID: id, KeySecret: secret, Merchants: railMerchants, Wait: 20 * time.Second, Poll: time.Second}
+		if os.Getenv("PIEGEN_TEST_RAZORPAY_FLOW") != "s2s" {
+			pay := &checkout.Payer{Visible: os.Getenv("PIEGEN_TEST_CHECKOUT_VISIBLE") == "1"}
+			if testing.Verbose() {
+				pay.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			}
+			c.Checkout = pay
+		}
+		r = c
+		e.patience = 60 * time.Second
 	}
 
-	e.railAddr = railURL
-	svc := &payments.Service{Rail: &railsim.Client{BaseURL: railURL}, Store: store.Payments{DB: conn},
+	svc := &payments.Service{Rail: r, Store: store.Payments{DB: conn},
 		Budget: budgets, PayerVPA: "user@piegen"}
-	webhook.Apply = svc.Apply
 	pins := &stepup.Service{Store: store.Users{DB: conn}, Iterations: 1000} // cheap hashes for tests
 	approvalsSvc := &approvals.Service{Store: store.Approvals{DB: conn}, Payments: svc, Budget: budgets, PINs: pins}
 	guard := fatigue.Guard{Client: rdb, Limit: 3}
@@ -163,31 +239,40 @@ func setup(t *testing.T) *env {
 		Sender: &webpush.Sender{VAPID: vapid, Subject: "mailto:test@piegen.test", Hosts: []string{"127.0.0.1"}}}
 	e.payments = svc
 	revStore := store.Reversals{DB: conn}
-	e.reversals = &reversal.Service{Store: revStore, Rail: &railsim.Client{BaseURL: railURL}, Budget: budgets,
+	e.reversals = &reversal.Service{Store: revStore, Rail: r, RailName: r.Name(), Budget: budgets,
 		Agents: revStore, Holds: budgets, Alerts: pushSvc, Backoff: 20 * time.Millisecond, Grace: 50 * time.Millisecond, Wait: time.Second}
-	webhook.ApplyRefund = e.reversals.ApplyRefund
+	var railHook, razorpayHook http.Handler
+	if simHook != nil {
+		simHook.Apply, simHook.ApplyRefund = svc.Apply, e.reversals.ApplyRefund
+		railHook = simHook
+	}
+	if rzpHook != nil {
+		rzpHook.Apply, rzpHook.ApplyRefund = svc.Apply, e.reversals.ApplyRefund
+		razorpayHook = rzpHook
+	}
 	e.decider = &pipeline.Pipeline{Agents: store.Agents{DB: conn}, Mandates: store.Mandates{DB: conn}, Policy: engine,
 		Budget: budgets, Risk: risk.None{}, Fatigue: guard,
 		// Approving over ₹700 needs the PIN (the mandate's threshold is ₹500, its cap ₹800).
 		Recorder: store.Decisions{DB: conn, StepUpAbove: domain.Rupees(700)}}
 	gw.Config.Handler = api.Handler(api.Deps{
-		Verifier:      &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
-		Mandates:      &mandates.Service{Store: store.Mandates{DB: conn}},
-		Intents:       &intents.Service{Store: store.Intents{DB: conn}},
-		Decider:       e.decider,
-		Payments:      svc,
-		RailWebhook:   webhook,
-		Receipts:      signer,
-		Approvals:     approvalsSvc,
-		PINs:          pins,
-		Agents:        agentAdmin{store.Agents{DB: conn}, guard},
-		Push:          pushSvc,
-		PushKey:       vapid.PublicKey(),
-		Reversals:     e.reversals,
-		AgentMandates: store.Mandates{DB: conn},
-		Budgets:       budgets,
-		Lists:         store.Lists{DB: conn},
-		Ledger:        store.Ledger{DB: conn},
+		Verifier:        &auth.Verifier{Keys: store.Keys{DB: conn}, Nonces: auth.RedisNonces{Client: rdb}},
+		Mandates:        &mandates.Service{Store: store.Mandates{DB: conn}},
+		Intents:         &intents.Service{Store: store.Intents{DB: conn}},
+		Decider:         e.decider,
+		Payments:        svc,
+		RailWebhook:     railHook,
+		RazorpayWebhook: razorpayHook,
+		Receipts:        signer,
+		Approvals:       approvalsSvc,
+		PINs:            pins,
+		Agents:          agentAdmin{store.Agents{DB: conn}, guard},
+		Push:            pushSvc,
+		PushKey:         vapid.PublicKey(),
+		Reversals:       e.reversals,
+		AgentMandates:   store.Mandates{DB: conn},
+		Budgets:         budgets,
+		Lists:           store.Lists{DB: conn},
+		Ledger:          store.Ledger{DB: conn},
 	})
 	gw.Start()
 	t.Cleanup(gw.Close)
@@ -239,14 +324,20 @@ func (e *env) signed(id string, key ed25519.PrivateKey, method, path string, bod
 	return resp.StatusCode
 }
 
+// final are the states a payment doesn't leave (settled only by undo).
+var final = map[string]bool{"denied": true, "failed": true, "settled": true, "reversed": true, "expired": true}
+
 // waitFor polls until the payment reaches state.
 func (e *env) waitFor(id, state string) api.IntentJSON {
 	e.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(e.patience)
 	for {
 		got := e.get(id)
 		if got.State == state {
 			return got
+		}
+		if final[got.State] && !(got.State == "settled" && state == "reversed") {
+			e.t.Fatalf("%s ended %s, want %s", id, got.State, state)
 		}
 		if time.Now().After(deadline) {
 			e.t.Fatalf("%s is %s, want %s", id, got.State, state)

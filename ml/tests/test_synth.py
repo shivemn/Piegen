@@ -45,7 +45,24 @@ def test_regenerating_reproduces_the_committed_dataset():
     w = csv.DictWriter(buf, fieldnames=synth.COLUMNS, lineterminator="\n")
     w.writeheader()
     w.writerows(synth.generate(cfg))
-    assert hashlib.sha256(buf.getvalue().encode()).hexdigest() == manifest["csv_sha256"]
+    raw = gzip.decompress((ML / "data" / manifest["dataset"]).read_bytes())
+    assert hashlib.sha256(raw).hexdigest() == manifest["csv_sha256"]
+    if buf.getvalue().encode() == raw:
+        return
+
+    # Platform math libraries may round log1p to adjacent binary64 values.
+    # Check every cell, preserving exact serialized values everywhere else.
+    expected = csv.DictReader(io.StringIO(raw.decode()))
+    actual = csv.DictReader(io.StringIO(buf.getvalue()))
+    assert expected.fieldnames == actual.fieldnames == synth.COLUMNS
+    for i, (want, got) in enumerate(zip(expected, actual, strict=True), 1):
+        for key in ("log_amount", "history_log"):
+            ref = float(want.pop(key))
+            text = got.pop(key)
+            value = float(text)
+            assert math.isfinite(value) and text == repr(value), (i, key)
+            assert value in (ref, math.nextafter(ref, -math.inf), math.nextafter(ref, math.inf)), (i, key)
+        assert want == got, i
 
 
 def test_rows_are_labelled_and_feature_columns_recompute():

@@ -38,28 +38,37 @@ func NextReset(t time.Time) time.Time {
 // survives the reset. It reports whether it reset.
 func ResetIfNewDay(ctx context.Context, db *sql.DB, rdb redis.UniversalClient, now time.Time, log *slog.Logger) (bool, error) {
 	day := demoDay(now)
-	if _, err := db.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS piegen_demo;
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("demo reset: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Serialize simultaneous cold starts across processes until commit.
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(745121, 3)"); err != nil {
+		return false, fmt.Errorf("demo reset lock: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS piegen_demo;
 		CREATE TABLE IF NOT EXISTS piegen_demo.resets (day DATE PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
 		return false, fmt.Errorf("demo reset: %w", err)
 	}
 	var done bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM piegen_demo.resets WHERE day = $1)`, day).Scan(&done); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM piegen_demo.resets WHERE day = $1)`, day).Scan(&done); err != nil {
 		return false, fmt.Errorf("demo reset: %w", err)
 	}
 	if done {
 		return false, nil
 	}
 	log.Warn("demo: new day, wiping every sandbox", "day", day)
-	if _, err := db.ExecContext(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
 		return false, fmt.Errorf("demo reset: %w", err)
 	}
 	if err := rdb.FlushDB(ctx).Err(); err != nil {
 		return false, fmt.Errorf("demo reset: redis: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO piegen_demo.resets (day) VALUES ($1) ON CONFLICT DO NOTHING`, day); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO piegen_demo.resets (day) VALUES ($1) ON CONFLICT DO NOTHING`, day); err != nil {
 		return false, fmt.Errorf("demo reset: %w", err)
 	}
-	return true, nil
+	return true, tx.Commit()
 }
 
 // ErrNightlyReset ends the gateway at the reset hour, so the platform

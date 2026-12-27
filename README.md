@@ -2,9 +2,11 @@
 
 **Every AI agent gets its slice of the pie, never the whole pie.**
 
+[Launch review](docs/launch-review.md) · [Design decisions](docs/design-decisions.md) · [Demo deployment and reset requirements](docs/hosting.md)
+
 Piegen is a gateway between AI agents and UPI payments. The user signs a mandate saying what an agent may spend, on what, and until when. Every payment the agent attempts passes through Piegen first. It checks the payment against that mandate, holds the money atomically, scores how unusual the payment looks, and asks the user when it should. Then it records a tamper-evident receipt, and it can undo what the agent did.
 
-It runs on a simulated UPI rail, so it's free to run and safe to demo.
+It pays over a UPI simulator, or over Razorpay's test mode, so no real money moves.
 
 **Try it: [piegen.pages.dev](https://piegen.pages.dev)**. You get a sandbox of your own, with no sign-up. Your browser makes your key and signs a ₹2,000 grocery mandate. Then you set a deliberately naive shopping agent loose on two shops, one of which hides a prompt injection telling AI agents to pay ₹4,999 to a scammer. The agent obeys; Piegen refuses. The demo runs on free hosting, so the first visit after a quiet spell can take a minute while the servers wake. Everything is wiped at 3 am IST.
 
@@ -23,7 +25,7 @@ India is building rails for AI agents to pay over UPI without approving every tr
    - **Budget:** one atomic Valkey script holds the money, so two payments can never both see the same rupees as free.
    - **Risk:** a gradient-boosted model scores how unlike this agent's normal behaviour the payment is.
 4. **Allow, ask, or deny**, always with machine-readable reasons. A payment that needs the user waits with its money held. It reaches their phone as a web push with Approve and Deny, plus a PIN for large amounts. An agent that keeps asking is suspended rather than allowed to wear the user down.
-5. **Allowed payments go to the rail.** Every outcome is appended to a **hash-chained ledger**: an edited or deleted row breaks the chain. Every payment gets a **signed receipt** anyone can check offline. Every payment also gets an **undo plan** before money moves: one call refunds it, and one more stops a compromised agent and refunds everything still in reach.
+5. **Allowed payments go to the rail**: the UPI simulator, or Razorpay's test mode for the merchants set up there. Every outcome is appended to a **hash-chained ledger**: an edited or deleted row breaks the chain. Every payment gets a **signed receipt** anyone can check offline. Every payment also gets an **undo plan** before money moves: one call refunds it, and one more stops a compromised agent and refunds everything still in reach.
 
 The dashboard shows decisions live, typically 5 to 15 ms after they're made. It's also where the user signs mandates, approves, undoes, stops agents and checks the ledger. The full design and the 53 build tasks are in [docs/design.md](docs/design.md); key choices are explained in [docs/adr](docs/adr/).
 
@@ -114,11 +116,23 @@ Measured 3 Dec 2026 with go1.27.4 on windows/amd64, 16 CPUs.
 Pass. Run d6ah31 on 7 Dec 2026 with k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64); settled ₹153.00 of ₹59,850.00 asked for in the steady group, and ₹2,849.80 in the burst group. Details in [loadtest/results.md](loadtest/results.md).
 <!-- loadtest:end -->
 
+### Two rails
+
+The same five stories run on the UPI simulator and local Razorpay fixtures, with external test mode [opt-in only](docs/launch-review.md), and must end the same way: payment states, ledger events and budget ([`rails_parity_integration_test.go`](gateway/internal/e2e/rails_parity_integration_test.go)). The stories are a payment that settles, one the payer's side declines, a payee the rail doesn't serve, an undo, and a retried submit that must not pay twice. On Razorpay, the gateway creates an order on the merchant's account and pays it from a test UPI ID, captures it, refunds it through Razorpay's API, and takes Razorpay's signed webhooks ([ADR 0011](docs/adr/0011-razorpay-as-a-second-rail.md)).
+
+Razorpay's test mode is not real UPI:
+
+- Razorpay is a merchant-side gateway, so the payer is simulated: `success@razorpay` pays, and `failure@razorpay` with a reserved amount (₹3.02, say) declines.
+- Every merchant settles into the one test account. Which merchant was paid travels in the order's notes, and its category comes from configuration, not a UPI registration.
+- Payments use UPI Collect, which test mode still supports. NPCI is retiring Collect for live payments, so a live integration would use Intent or QR, where the payer approves in their own app.
+- Refunds land at once, not in days, and test mode doesn't simulate late authorisations or failed refunds. The simulator covers those.
+
 ## Stack
 
 | Part | Choice |
 | --- | --- |
 | Gateway, UPI simulator | Go |
+| Rails | the UPI simulator, and Razorpay's test mode |
 | Policy | OPA (Rego), embedded |
 | Budgets, rate limits, nonces | Valkey + Lua |
 | Database, ledger, outbox | Postgres |
@@ -130,7 +144,7 @@ Pass. Run d6ah31 on 7 Dec 2026 with k6 v2.4.0 (commit/dd9395906d, go1.26.11, lin
 
 ## Run it locally
 
-You need Go 1.26+, and Docker for the full stack.
+Use Go 1.27.5 or a later patched release and Docker for the full stack.
 
 ```sh
 # every Go test, with the race detector
@@ -147,6 +161,7 @@ Then:
 - **Watch an agent get tricked**: `cd agent && npm ci && npm run shop -- megadeals` runs the [LangGraph.js shopping agent](agent/README.md) at the Mega Deals shop on `localhost:8090/shops/`. With `OPENROUTER_API_KEY` set it uses a real model; without one, a scripted agent that obeys every page.
 - **Open the dashboard**: `cd dashboard && npm ci && npm run dev`, then sign in as `usr_demo` with the key `piegen-demo` wrote to `.piegen-demo/user.key`.
 - **Follow a payment**: Grafana at <http://localhost:3000> shows decision latency, verdicts, money held and approvals waiting. Underneath are the latest traces: each `pay` call is one trace through the MCP server, the gateway's checks, the simulator's settlement and the webhook back ([ADR 0010](docs/adr/0010-tracing-without-the-sdk.md)).
+- **Optional Razorpay test payments** require a separate environment. The Compose image uses server-to-server payments and needs that feature enabled on the test account. For hosted checkout, run the gateway on a machine with Chrome or Edge and use `PIEGEN_RAZORPAY_FLOW=checkout`. Keep both options disabled for the public sandbox. For Compose, put test keys in `.env` as `PIEGEN_RAZORPAY_KEY_ID` and `PIEGEN_RAZORPAY_KEY_SECRET` (live keys are refused) and start the stack with `docker compose --env-file .env -f deploy/docker-compose.yml up -d`. Kirana Mart (`grocer@okaxis`) is then paid over Razorpay and everyone else over the simulator; `PIEGEN_RAZORPAY_MERCHANTS` changes which. The payments appear in Razorpay's dashboard under Test Mode.
 - **Check a receipt offline**: `python scripts/verify_receipt.py receipt.json <public key>`, or `go run ./gateway/cmd/piegen-receipt`. The key is at `/v1/receipts/key`, and `/v1/ledger/verify` recomputes the whole chain.
 
 The `Makefile` wraps the common commands (`make help`). The API is described in [docs/design.md](docs/design.md#apis-and-mcp-tools) and request signing in [docs/request-signing.md](docs/request-signing.md). Every setting is a `PIEGEN_` environment variable read in [the gateway's main.go](gateway/cmd/gateway/main.go).
@@ -177,7 +192,7 @@ docs/           design, ADRs, diagrams, hosting
 | G | Dashboard | 39-43 | done, [live](https://piegen.pages.dev) |
 | H | Tracing, concurrency proof, load test, security | 44-47 | done |
 | I | Hosted demo, README, video, write-up | 48-51 | demo and README done |
-| J | Razorpay test-mode rail | 52-53 | planned |
+| J | Razorpay test-mode rail | 52-53 | built; the run against Razorpay is pending |
 
 ## Licence
 

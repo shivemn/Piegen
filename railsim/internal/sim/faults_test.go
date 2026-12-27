@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -95,28 +96,32 @@ func TestDuplicateWebhookFault(t *testing.T) {
 }
 
 func TestResponseDelayFaultStillCreatesThePayment(t *testing.T) {
-	s := newTestSim(t, nil)
-	_ = s.SetFault("grocer@okaxis", Fault{ResponseDelayMS: 2000})
-	srv := httptest.NewServer(s.Handler())
-	defer srv.Close()
+	// Use a virtual clock and deliver directly to the HTTP handler. A real
+	// socket can time out before delivery, which is a different case.
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSim(t, nil)
+		_ = s.SetFault("grocer@okaxis", Fault{ResponseDelayMS: 2000})
 
-	// The client gives up after 100 ms, as the gateway's rail client will.
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	body := `{"client_ref":"timeout-1","payer_vpa":"user@piegen","payee_vpa":"grocer@okaxis","amount_paise":100}`
-	r, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/pay", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	_, err := http.DefaultClient.Do(r)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected the client to time out, got %v", err)
-	}
+		// The client gives up after 100 ms, as the gateway's rail client will.
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		body := `{"client_ref":"timeout-1","payer_vpa":"user@piegen","payee_vpa":"grocer@okaxis","amount_paise":100}`
+		r, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://sim.test/pay", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		start := time.Now()
+		s.Handler().ServeHTTP(w, r)
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) || w.Body.Len() != 0 || time.Since(start) != 100*time.Millisecond {
+			t.Fatalf("want cancellation before response after 100ms, got err=%v response=%q elapsed=%s", ctx.Err(), w.Body.String(), time.Since(start))
+		}
 
-	// ...but the payment exists, and asking again with the same ref finds it.
-	_ = s.SetFault("grocer@okaxis", Fault{})
-	txn, created, err := s.Pay(req("timeout-1", 100))
-	if err != nil || created {
-		t.Fatalf("the timed-out payment should already exist: %+v created=%v %v", txn, created, err)
-	}
+		// ...but the payment exists, and asking again with the same ref finds it.
+		_ = s.SetFault("grocer@okaxis", Fault{})
+		txn, created, err := s.Pay(req("timeout-1", 100))
+		if err != nil || created {
+			t.Fatalf("the timed-out payment should already exist: %+v created=%v %v", txn, created, err)
+		}
+	})
 }
 
 func TestFaultValidationAndClearing(t *testing.T) {

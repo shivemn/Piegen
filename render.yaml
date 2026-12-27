@@ -14,7 +14,7 @@ services:
     region: singapore
     dockerfilePath: ./gateway/Dockerfile
     dockerContext: ./gateway
-    healthCheckPath: /healthz
+    healthCheckPath: /readyz
     envVars:
       - key: PIEGEN_DATABASE_URL
         sync: false # Neon's direct (not pooled) connection string: the live feed needs LISTEN/NOTIFY
@@ -31,6 +31,8 @@ services:
         generateValue: true # a base64 256-bit value: exactly an Ed25519 seed
       - key: PIEGEN_DEMO
         value: "on"
+      - key: PIEGEN_DEMO_RESET
+        sync: false # dedicated-stores only after checking both databases are disposable
       - key: PIEGEN_DEMO_SECRET
         generateValue: true
       - key: PIEGEN_DEMO_SHOPS_URL

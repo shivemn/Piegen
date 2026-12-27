@@ -42,10 +42,12 @@ type Deps struct {
 	// RailWebhook receives the rail's signed payment events. It is checked
 	// by its own HMAC signature, not by request signing.
 	RailWebhook http.Handler
-	Approvals   *approvals.Service // optional: the user's approval inbox
-	PINs        *stepup.Service    // optional: lets users set the step-up PIN
-	Agents      AgentAdmin         // optional: lets users reinstate a suspended agent
-	Reversals   *reversal.Service  // optional: undo and the kill switch
+	// RazorpayWebhook receives Razorpay's signed events (the Razorpay rail).
+	RazorpayWebhook http.Handler
+	Approvals       *approvals.Service // optional: the user's approval inbox
+	PINs            *stepup.Service    // optional: lets users set the step-up PIN
+	Agents          AgentAdmin         // optional: lets users reinstate a suspended agent
+	Reversals       *reversal.Service  // optional: undo and the kill switch
 	// Users, if set, answers GET /v1/users/me (the dashboard's sign-in check).
 	Users interface {
 		Name(ctx context.Context, userID string) (string, error)
@@ -157,7 +159,7 @@ func Handler(d Deps) http.Handler {
 		var req intents.Request
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
+		if err := decodeOne(dec, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, errBody("bad_request", "body is not a valid payment request"))
 			return
 		}
@@ -257,6 +259,9 @@ func Handler(d Deps) http.Handler {
 	if d.RailWebhook != nil {
 		mux.Handle("POST /v1/rail/webhooks", d.RailWebhook)
 	}
+	if d.RazorpayWebhook != nil {
+		mux.Handle("POST /v1/rail/razorpay/webhooks", d.RazorpayWebhook)
+	}
 	if d.AgentMandates != nil {
 		mux.Handle("GET /v1/agents/me/mandates", agent(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := auth.FromContext(r.Context())
@@ -353,7 +358,11 @@ func Handler(d Deps) http.Handler {
 				var rec intents.Record
 				var err error
 				if approve {
-					rec, err = d.Approvals.Approve(r.Context(), p.ID, r.PathValue("id"), approvals.ViaInbox, pinFrom(r))
+					pin, ok := pinFrom(w, r)
+					if !ok {
+						return
+					}
+					rec, err = d.Approvals.Approve(r.Context(), p.ID, r.PathValue("id"), approvals.ViaInbox, pin)
 				} else {
 					rec, err = d.Approvals.Deny(r.Context(), p.ID, r.PathValue("id"), approvals.ViaInbox)
 				}
@@ -383,7 +392,11 @@ func Handler(d Deps) http.Handler {
 				var rec intents.Record
 				var err error
 				if approve {
-					rec, err = d.Approvals.ApproveWithToken(r.Context(), r.PathValue("id"), token(r), pinFrom(r))
+					pin, ok := pinFrom(w, r)
+					if !ok {
+						return
+					}
+					rec, err = d.Approvals.ApproveWithToken(r.Context(), r.PathValue("id"), token(r), pin)
 				} else {
 					rec, err = d.Approvals.DenyWithToken(r.Context(), r.PathValue("id"), token(r))
 				}
@@ -574,7 +587,7 @@ func Handler(d Deps) http.Handler {
 				PIN     string `json:"pin"`
 				Current string `json:"current_pin"`
 			}
-			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil {
+			if err := decodeOne(json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)), &body); err != nil {
 				writeJSON(w, http.StatusBadRequest, errBody("bad_request", `send {"pin": "...", "current_pin": "..."}`))
 				return
 			}
@@ -610,7 +623,7 @@ func Handler(d Deps) http.Handler {
 					} `json:"keys"`
 				} `json:"subscription"`
 			}
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
+			if err := decodeOne(json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)), &body); err != nil {
 				writeJSON(w, http.StatusBadRequest, errBody("bad_request", "send {code, subscription}"))
 				return
 			}
@@ -716,7 +729,11 @@ func Handler(d Deps) http.Handler {
 	if d.Demo != nil {
 		demoRoutes(mux, d, user)
 	}
-	return cors(d.DashboardOrigins, mux)
+	return cors(d.DashboardOrigins, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 // cors lets the dashboard, served from its own origin, call the API. Only
@@ -787,7 +804,7 @@ func decodeMandate(w http.ResponseWriter, r *http.Request) (domain.Mandate, bool
 	var j MandateJSON
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&j); err != nil {
+	if err := decodeOne(dec, &j); err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody("bad_request", "body is not a valid mandate"))
 		return domain.Mandate{}, false
 	}
@@ -1102,10 +1119,32 @@ func nonNil(s []string) []string {
 }
 
 // pinFrom reads an optional {"pin": "..."} body.
-func pinFrom(r *http.Request) string {
-	var body struct {
+func pinFrom(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if r.Body == nil {
+		return "", true
+	}
+	var body *struct {
 		PIN string `json:"pin"`
 	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body)
-	return body.PIN
+	err := decodeOne(json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)), &body)
+	if err == io.EOF {
+		return "", true
+	}
+	if err != nil || body == nil {
+		writeJSON(w, http.StatusBadRequest, errBody("bad_request", "invalid approval body"))
+		return "", false
+	}
+	return body.PIN, true
+}
+
+// A request body represents exactly one JSON value.
+func decodeOne(dec *json.Decoder, dst any) error {
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return errors.New("unexpected data after JSON body")
+	}
+	return nil
 }

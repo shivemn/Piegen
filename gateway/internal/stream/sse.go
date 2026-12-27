@@ -25,7 +25,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) {
 
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/event-stream")
-	hdr.Set("Cache-Control", "no-cache")
+	hdr.Set("Cache-Control", "no-cache, no-store")
 	hdr.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 

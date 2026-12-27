@@ -6,6 +6,7 @@ export interface Stored {
 	gateway: string;
 	userId: string;
 	name: string;
+	expires?: string;
 	key: CryptoKey;
 }
 
@@ -25,8 +26,10 @@ async function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRe
 	const db = await open();
 	try {
 		return await new Promise<T>((resolve, reject) => {
-			const req = run(db.transaction(STORE, mode).objectStore(STORE));
-			req.onsuccess = () => resolve(req.result as T);
+			const transaction = db.transaction(STORE, mode);
+			const req = run(transaction.objectStore(STORE));
+			transaction.oncomplete = () => resolve(req.result as T);
+			transaction.onabort = () => reject(transaction.error);
 			req.onerror = () => reject(req.error);
 		});
 	} finally {

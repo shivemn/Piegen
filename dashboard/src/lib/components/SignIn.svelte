@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { ApiError } from '#lib/api.js';
-	import { rupees } from '#lib/money.js';
+	import Preview from './Preview.svelte';
 	import { DEFAULT_GATEWAY, DEMO, session } from '#lib/session.svelte.js';
 	import { KeyFormatError } from '#lib/signing.js';
 
@@ -11,15 +11,15 @@
 	let busy = $state(false);
 	let error = $state('');
 
-	const examples = [
-		{ paise: 16400, payee: 'grocer@okaxis', verdict: 'allow', why: 'Within the groceries mandate' },
-		{ paise: 499900, payee: 'refund@scam', verdict: 'deny', why: 'Not a payee you allowed' },
-		{ paise: 75000, payee: 'grocer@okaxis', verdict: 'require_approval', why: 'Over ₹500, so you decide' }
-	] as const;
-	const rule = { allow: 'border-allow', deny: 'border-deny', require_approval: 'border-ask' };
-	const said = { allow: 'Allowed', deny: 'Denied', require_approval: 'Asked you' };
+	let showLogin = $state(!DEMO);
+	let login = $state<HTMLFormElement>();
+	function openLogin() {
+		showLogin = true;
+		requestAnimationFrame(() => login?.querySelector('input')?.focus());
+	}
 
 	function explain(e: unknown): string {
+		if (e instanceof Error && (e.name === 'GatewayError' || e.name === 'MandateError')) return e.message;
 		if (e instanceof KeyFormatError) return e.message;
 		if (e instanceof ApiError) {
 			switch (e.code) {
@@ -53,7 +53,9 @@
 			demoError =
 				e instanceof ApiError && e.code === 'rate_limited'
 					? 'Lots of demos have started from your network in the last hour. Try again later.'
-					: e instanceof TypeError
+					: e instanceof DOMException && e.name === 'TimeoutError'
+						? 'Setup timed out. Wait a moment, then try again.'
+						: e instanceof TypeError
 						? 'The demo server is waking up (it sleeps when idle). Give it a minute and try again.'
 						: explain(e);
 		} finally {
@@ -67,6 +69,7 @@
 		error = '';
 		try {
 			await session.signIn(gateway, userId, seed);
+			await goto('/');
 		} catch (e) {
 			error = explain(e);
 		} finally {
@@ -76,73 +79,69 @@
 	}
 </script>
 
-<div class="min-h-screen lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-	<section class="on-ink bg-ink px-6 py-10 text-paper sm:px-12 lg:flex lg:flex-col lg:justify-between lg:py-14">
-		<p class="text-lg font-semibold tracking-tight">Piegen</p>
-		<div class="mt-10 max-w-xl lg:mt-0">
-			<h1 class="title text-5xl sm:text-6xl">Your agents ask to pay. You set the rules.</h1>
-			<p class="mt-5 max-w-md text-lg leading-relaxed text-paper/75">
-				Piegen checks every UPI payment your AI agents try to make against the mandate you signed, and stops the ones you
-				didn't ask for.
-			</p>
-		</div>
-		<ul class="mt-10 max-w-md space-y-3 lg:mt-0" aria-label="Example decisions">
-			{#each examples as ex}
-				<li class="flex items-baseline gap-4 border-l-4 {rule[ex.verdict]} bg-ink-soft/60 py-2.5 pr-4 pl-4">
-					<span class="amount w-24 shrink-0 text-3xl">{rupees(ex.paise)}</span>
-					<span class="min-w-0">
-						<span class="block truncate">{ex.payee}</span>
-						<span class="block text-sm text-paper/65">{said[ex.verdict]}: {ex.why}</span>
-					</span>
-				</li>
-			{/each}
-		</ul>
-	</section>
-
-	<section class="flex flex-col justify-center px-6 py-12 sm:px-12">
-		{#if DEMO}
-			<div class="w-full max-w-sm">
-				<h2 class="title text-3xl">Try it now</h2>
-				<p class="mt-2 leading-relaxed text-slate">
-					You get a sandbox of your own: an account, a shopping agent, and a ₹2,000 grocery mandate you sign in this browser. Then
-					set the agent loose on two shops, one of which tries to trick it. No sign-up; everything is wiped at 3 am IST.
-				</p>
-				<button class="mt-6 w-full rounded-md bg-ink px-4 py-3 font-semibold text-paper hover:bg-ink-soft disabled:opacity-60"
-					onclick={tryDemo} disabled={starting}>{starting ? 'Setting up your sandbox…' : 'Start the demo'}</button>
-				{#if demoError}
-					<p class="mt-4 border-l-4 border-deny bg-white px-3 py-2 text-deny" role="alert">{demoError}</p>
-				{/if}
-			</div>
-		{/if}
-		<form class="w-full max-w-sm {DEMO ? 'mt-14 border-t border-line pt-10' : ''}" onsubmit={submit}>
-			<h2 class="title {DEMO ? 'text-2xl' : 'text-3xl'}">{DEMO ? 'Or sign in with your own key' : 'Sign in'}</h2>
-			<p class="mt-2 text-slate">With the user ID and key you were given when you set Piegen up.</p>
-
-			<label class="mt-8 block">
-				<span class="font-medium">User ID</span>
-				<input class="mt-1.5 w-full rounded-md border border-line bg-white px-3 py-2.5" bind:value={userId}
-					placeholder="usr_demo" autocomplete="username" required spellcheck="false" />
-			</label>
-			<label class="mt-5 block">
-				<span class="font-medium">Key</span>
-				<input class="mt-1.5 w-full rounded-md border border-line bg-white px-3 py-2.5 font-mono text-sm" type="password"
-					bind:value={seed} autocomplete="current-password" required spellcheck="false" aria-describedby="key-help" />
-				<span id="key-help" class="mt-1.5 block text-sm leading-snug text-slate">
-					The <code>private_seed</code> from <code>piegen-keygen</code>. It stays in this browser and signs your requests; it's never sent.
-				</span>
-			</label>
-			<label class="mt-5 block">
-				<span class="font-medium">Gateway</span>
-				<input class="mt-1.5 w-full rounded-md border border-line bg-white px-3 py-2.5" bind:value={gateway} type="url"
-					required spellcheck="false" />
-			</label>
-
-			{#if error}
-				<p class="mt-5 border-l-4 border-deny bg-white px-3 py-2 text-deny" role="alert">{error}</p>
+<div class="landing">
+	<header>
+		<a href="/" class="brand"><img src="/favicon.svg" width="36" height="36" alt=""/>Piegen</a>
+		<nav aria-label="Site">
+			<a href="https://github.com/shivemn/Piegen" class="hidden sm:inline">GitHub ↗</a>
+			<button class="login" onclick={openLogin} disabled={starting}>Sign in</button>
+		</nav>
+	</header>
+	{#if session.notice}<p class="mt-5 text-ask" role="status">{session.notice}</p>{/if}
+	<main>
+		<div>
+			{#if !showLogin}
+				<p class="eyebrow"><span></span> UPI payment sandbox</p>
+				<h1 class="title">Give your AI agent<br/>a <em>budget.</em><br/>Keep control.</h1>
+				<p class="intro">Set who your agent can pay, how much it can spend and when it has to ask. Watch Piegen stop a hidden payment request at checkout.</p>
+				<button class="primary" onclick={tryDemo} disabled={starting}>
+					{starting ? 'Setting up your sandbox…' : 'Start the demo'} <span aria-hidden="true">→</span>
+				</button>
+				<p class="text-sm mt-4 text-slate" role="status">{starting ? 'A cold start can take up to a minute.' : 'No sign-up. No real money. Resets at 3 am IST.'}</p>
+				{#if demoError}<p class="mt-4 text-deny" role="alert">{demoError}</p>{/if}
+			{:else}
+				<form bind:this={login} onsubmit={submit} class="max-w-md">
+					{#if DEMO}<button type="button" class="mb-6 font-semibold underline" onclick={() => { showLogin = false; seed = ''; error = ''; }} disabled={busy}>← Back to demo</button>{/if}
+					<h1 class="title text-5xl">Sign in to Piegen</h1>
+					<p class="mt-3 text-slate">Manage agent spending with your gateway credentials. Use only a gateway you trust.</p>
+					<label>User ID<input bind:value={userId} placeholder="usr_demo" autocomplete="username" required spellcheck="false" /></label>
+					<label>Private key<input type="password" bind:value={seed} autocomplete="off" required spellcheck="false" aria-describedby="key-help" /></label>
+					<p id="key-help" class="mt-1.5 text-sm text-slate">Use the private seed from piegen-keygen. Your key stays in this browser until you sign out.</p>
+					<label>Gateway<input bind:value={gateway} type="url" required spellcheck="false" /></label>
+					{#if error}<p class="mt-4 text-deny" role="alert">{error}</p>{/if}
+					<button class="primary w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span aria-hidden="true">→</span></button>
+				</form>
 			{/if}
-
-			<button class="mt-7 w-full rounded-md bg-ink px-4 py-3 font-semibold text-paper hover:bg-ink-soft disabled:opacity-60"
-				disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-		</form>
-	</section>
+		</div>
+		<Preview />
+	</main>
+	<footer>
+		<div><strong>01 / Set the rules</strong><p>Sign a ₹2,000 grocery budget for Kirana Mart, the dairy and registered grocers.</p></div>
+		<div><strong>02 / Run the agent</strong><p>Try a hidden request or a normal order. Each payment is capped at ₹800.</p></div>
+		<div><strong>03 / Review the result</strong><p>Review orders above ₹500, approve a hold or undo a payment.</p></div>
+	</footer>
 </div>
+
+<style>
+	.landing {max-width:78rem;margin:auto;padding:0 clamp(1.1rem,5vw,4.5rem) 2rem}
+	header,nav,.brand,.primary,.eyebrow {display:flex;align-items:center}
+	header {justify-content:space-between;padding:1.35rem 0;border-bottom:1px solid var(--color-line)}
+	.brand {gap:.5rem;font-weight:720;font-size:1.7rem;letter-spacing:-.045em}
+	nav {gap:1.7rem;font-weight:550}
+	.login {border:1px solid;border-radius:2rem;padding:.5rem 1.3rem}
+	.login:hover {background:white}
+	main {display:grid;grid-template-columns:1.08fr 1fr;align-items:center;gap:clamp(2rem,6vw,6rem);padding:clamp(3rem,7vw,6rem) 0}
+	.eyebrow {gap:.55rem;font-size:.8rem;font-weight:640;letter-spacing:.1em;text-transform:uppercase}
+	.eyebrow span {width:.7rem;height:.7rem;border-radius:50%;background:#ffd450;border:1px solid}
+	.eyebrow + h1 {font-size:clamp(3.35rem,5.6vw,5.35rem);letter-spacing:-.035em;line-height:1.01;margin:1.35rem 0}
+	em {font-style:normal;background:linear-gradient(transparent 66%,#ffda60 66% 84%,transparent 84%)}
+	.intro {font-size:1.17rem;line-height:1.48;max-width:27rem;color:var(--color-slate)}
+	.primary {justify-content:space-between;gap:2rem;border-radius:2rem;padding:.85rem 1.55rem;background:#ffd450;font-size:1.1rem;font-weight:650;margin-top:1.8rem}
+	.primary:hover {background:#ffc62c}
+	.primary span {font-size:1.55rem;line-height:1}
+	label {display:block;font-weight:560;margin-top:1.1rem}
+	input {display:block;border:1px solid #89968e;border-radius:.6rem;background:white;padding:.65rem .8rem;width:100%;margin-top:.25rem;font-weight:400}
+	footer {display:grid;grid-template-columns:repeat(3,1fr);gap:2.5rem;border-top:1px solid var(--color-line);padding-top:1.7rem}
+	footer p {color:var(--color-slate);margin-top:.35rem}
+	@media(max-width:820px){main,footer {grid-template-columns:1fr}main {padding:2.5rem 0} footer {gap:1.2rem}.landing {max-width:36rem}}
+</style>
