@@ -3,7 +3,7 @@
 	import Verdict from '#lib/components/Verdict.svelte';
 	import { rupees } from '#lib/money.js';
 	import { reason } from '#lib/reasons.js';
-	import { session } from '#lib/session.svelte.js';
+	import { session, PAGES } from '#lib/session.svelte.js';
 
 	let scenarios = $state<DemoScenario[] | null>(null);
 	let running = $state('');
@@ -43,7 +43,11 @@
 
 <h1 class="title text-4xl">Try the agent</h1>
 <p class="mt-3 max-w-2xl text-slate">
-	Your shopping agent follows instructions on shop pages, even hidden ones. Run a checkout to see which requests your signed rules allow.
+	{#if PAGES}
+		These scripted checkouts use the starter grocery mandate. Cloudflare checks the simulated orders. Your browser keeps the balance and approvals.
+	{:else}
+		Your shopping agent follows instructions on shop pages, even hidden ones. Run a checkout to see which requests your signed rules allow.
+	{/if}
 </p>
 
 <section class="mt-6 rounded-2xl bg-ink p-6 text-paper" aria-label="Starter mandate">

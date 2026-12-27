@@ -5,6 +5,7 @@ import * as keystore from './keystore.js';
 import { signMandate } from './mandate.js';
 import { importSeed } from './signing.js';
 
+export const PAGES = import.meta.env.VITE_PIEGEN_PAGES === 'on';
 export const DEFAULT_GATEWAY = import.meta.env.VITE_PIEGEN_GATEWAY_URL ?? 'http://localhost:8080';
 /** A build for the public demo offers a sandbox instead of asking for a key. */
 export const DEMO = import.meta.env.VITE_PIEGEN_DEMO === 'on';
@@ -31,14 +32,15 @@ class Session {
 			const s = await keystore.load();
 			if (s) {
 				if (isSandbox(s.userId)) {
-					if (!s.expires || !(Date.parse(s.expires) > Date.now()) || s.gateway !== gatewayOrigin(DEFAULT_GATEWAY)) {
+					if (!s.expires || !(Date.parse(s.expires) > Date.now()) || (PAGES ? !s.pages || s.gateway !== location.origin : !!s.pages || s.gateway !== gatewayOrigin(DEFAULT_GATEWAY))) {
 						this.notice = 'Your sandbox expired. Start a new demo to continue.';
 						await keystore.clear();
 						return;
 					}
 					this.scheduleExpiry(s.expires);
 				}
-				this.client = new Client(s.gateway, s.userId, s.key);
+				const Adapter = PAGES && s.pages ? (await import('./pages/client.js')).PagesClient : Client;
+				this.client = new Adapter(s.gateway, s.userId, s.key);
 				this.user = { id: s.userId, name: s.name, gateway: s.gateway };
 			}
 		} catch {
@@ -68,6 +70,14 @@ class Session {
 	 * browser signs the starter mandate, as any user would.
 	 */
 	async startDemo(gateway: string) {
+		if (PAGES) {
+			const { createSandbox, PagesClient } = await import('./pages/client.js');
+			const s = await createSandbox();
+			this.scheduleExpiry(s.expires);
+			this.client = new PagesClient(s.gateway, s.userId, s.key);
+			this.user = { id: s.userId, name: s.name, gateway: s.gateway };
+			return;
+		}
 		const base = gatewayOrigin(gateway);
 		const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
 		const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));

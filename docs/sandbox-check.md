@@ -1,6 +1,6 @@
 # Hosted sandbox acceptance check
 
-Run this manually after Cloudflare Pages finishes deploying. It uses one fresh browser context and one disposable account on [the hosted sandbox](https://piegen.pages.dev/). It spends simulated rupees, approves and refunds a purchase, sets a random demo PIN and signs a mandate. Each run counts toward the public signup limit. Keep it out of frequent uptime probes.
+Run after Cloudflare Pages finishes deploying. The check uses a fresh browser and a disposable simulated session. It approves and refunds a purchase, sets a random demo PIN and signs a mandate. It checks same-origin requests and the format and signature of a downloaded browser receipt. For the local Pages runtime, set `$env:PIEGEN_LOCAL_PAGES='1'` before running the script. Omit it for the public site.
 
 With Node, npm and desktop Chrome installed, run from the repository root in PowerShell.
 
@@ -16,8 +16,7 @@ node scripts/check_sandbox.cjs
 Screenshots and receipt export are optional. Omit those two environment variables to avoid saving them. If Chrome is in a nonstandard location, set `PIEGEN_CHROME` to its executable. Use a Python environment with `cryptography` installed to verify the exported receipt separately.
 
 ```powershell
-$key = (Invoke-RestMethod 'https://piegen-gateway.onrender.com/v1/receipts/key').public_key
-python scripts/verify_receipt.py $env:PIEGEN_RECEIPT_FILE $key
+python scripts/verify_receipt.py $env:PIEGEN_RECEIPT_FILE --sandbox
 ```
 
-The test holds the signed save response in the browser until Ledger opens. This checks that the late response cannot redirect the user. It also confirms that testing an example sends no mandate creation request. It does not check the deployed backend revision, database recovery or a real payment provider. Check the Render deployments, gateway `/readyz` and simulator `/healthz` separately.
+The test delays one checkout response until the live feed opens and confirms that the app stays on that page. Only the three scripted checkouts should submit data. A simulated receipt verifies against its own embedded key. Check the separate Go stack with its own tests and trusted public key.

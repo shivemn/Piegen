@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { ApiError } from '#lib/api.js';
 	import Preview from './Preview.svelte';
-	import { DEFAULT_GATEWAY, DEMO, session } from '#lib/session.svelte.js';
+	import { DEFAULT_GATEWAY, DEMO, PAGES, session } from '#lib/session.svelte.js';
 	import { KeyFormatError } from '#lib/signing.js';
 
 	let gateway = $state(DEFAULT_GATEWAY);
@@ -51,7 +51,8 @@
 			await goto('/demo');
 		} catch (e) {
 			demoError =
-				e instanceof ApiError && e.code === 'rate_limited'
+				PAGES ? 'Could not start the sandbox. Use a current browser with storage enabled and reload.'
+				: e instanceof ApiError && e.code === 'rate_limited'
 					? 'Lots of demos have started from your network in the last hour. Try again later.'
 					: e instanceof DOMException && e.name === 'TimeoutError'
 						? 'Setup timed out. Wait a moment, then try again.'
@@ -97,7 +98,7 @@
 				<button class="primary" onclick={tryDemo} disabled={starting}>
 					{starting ? 'Setting up your sandbox…' : 'Start the demo'} <span aria-hidden="true">→</span>
 				</button>
-				<p class="text-sm mt-4 text-slate" role="status">{starting ? 'A cold start can take up to a minute.' : 'No sign-up. No real money. Resets at 3 am IST.'}</p>
+				<p class="text-sm mt-4 text-slate" role="status">{PAGES ? 'Free simulation. Saved in this browser until sign-out or 3 am IST.' : starting ? 'A cold start can take up to a minute.' : 'No sign-up. No real money. Resets at 3 am IST.'}</p>
 				{#if demoError}<p class="mt-4 text-deny" role="alert">{demoError}</p>{/if}
 			{:else}
 				<form bind:this={login} onsubmit={submit} class="max-w-md">
@@ -107,7 +108,7 @@
 					<label>User ID<input bind:value={userId} placeholder="usr_demo" autocomplete="username" required spellcheck="false" /></label>
 					<label>Private key<input type="password" bind:value={seed} autocomplete="off" required spellcheck="false" aria-describedby="key-help" /></label>
 					<p id="key-help" class="mt-1.5 text-sm text-slate">Use the private seed from piegen-keygen. Your key stays in this browser until you sign out.</p>
-					<label>Gateway<input bind:value={gateway} type="url" required spellcheck="false" /></label>
+					<label>Gateway<input bind:value={gateway} type="url" placeholder="https://your-gateway.example" required spellcheck="false" /></label>
 					{#if error}<p class="mt-4 text-deny" role="alert">{error}</p>{/if}
 					<button class="primary w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <span aria-hidden="true">→</span></button>
 				</form>

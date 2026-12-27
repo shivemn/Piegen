@@ -24,7 +24,7 @@
 <div class="flex flex-wrap items-end justify-between gap-4">
 	<div>
 		<h1 class="title text-4xl">Live feed</h1>
-		<p class="mt-3 max-w-xl text-slate">Every payment your agents ask for, the moment the gateway decides it.</p>
+		<p class="mt-3 max-w-xl text-slate">Follow recent requests, approvals and refunds from your agents.</p>
 	</div>
 	<p class="flex items-center gap-2 text-sm text-slate" role="status" aria-live="polite">
 		<span class="size-2.5 rounded-full {feed.status === 'live' ? 'bg-allow' : feed.status === 'reconnecting' ? 'bg-ask' : 'bg-line'}"></span>

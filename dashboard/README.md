@@ -1,5 +1,7 @@
 # dashboard
 
+For the public Cloudflare deployment use [the Pages hosting guide](../docs/hosting.md). The gateway configuration below applies to the separate self-hosted build.
+
 The Piegen dashboard: a static SvelteKit app (Svelte 5, TypeScript, Tailwind) that talks to the gateway from the browser.
 
 ## How sign-in works

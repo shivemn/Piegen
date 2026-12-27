@@ -33,5 +33,5 @@
 		<strong class={colors[result.result] ?? 'text-ink'}>{result.result}</strong>
 		<p class="text-sm">{result.why}</p>
 	</div>
-	<p class="mt-3 text-sm text-slate">This checks draft limits only. The gateway also checks the registered shop, timing, live budget and risk.</p>
+	<p class="mt-3 text-sm text-slate">This checks draft limits only. A checkout may also require approval for repeated or split payments.</p>
 </section>

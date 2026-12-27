@@ -8,7 +8,7 @@ Piegen is a gateway between AI agents and UPI payments. The user signs a mandate
 
 It pays over a UPI simulator, or over Razorpay's test mode, so no real money moves.
 
-**Try it: [piegen.pages.dev](https://piegen.pages.dev)**. You get a sandbox of your own, with no sign-up. Your browser makes your key and signs a ₹2,000 grocery mandate. Then you set a deliberately naive shopping agent loose on two shops, one of which hides a prompt injection telling AI agents to pay ₹4,999 to a scammer. The agent obeys; Piegen refuses. The demo runs on free hosting, so the first visit after a quiet spell can take a minute while the servers wake. Everything is wiped at 3 am IST.
+**Try it: [piegen.pages.dev](https://piegen.pages.dev)**. You get a sandbox of your own, with no sign-up. Your browser makes your key and signs a ₹2,000 grocery mandate. Then you set a deliberately naive shopping agent loose on two shops, one of which hides a prompt injection telling AI agents to pay ₹4,999 to a scammer. The agent obeys; Piegen refuses. The free Cloudflare Pages demo evaluates scripted checkouts at the edge. Balances and self-signed demo receipts stay in this browser. The session expires at 3 am IST. The Go gateway described below runs separately.
 
 ## Why
 
@@ -140,7 +140,7 @@ Razorpay's test mode is not real UPI:
 | MCP server, shopping agent | TypeScript, LangGraph.js |
 | Dashboard | SvelteKit, an installable PWA with web push |
 | Observability | OpenTelemetry traces (OTLP), Prometheus metrics, Grafana |
-| Hosting | Render, Neon, Cloudflare Pages ([how](docs/hosting.md)) |
+| Hosting | Cloudflare Pages and Pages Functions for the simulation, separate Go stack ([how](docs/hosting.md)) |
 
 ## Run it locally
 

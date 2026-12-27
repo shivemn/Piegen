@@ -65,7 +65,7 @@ it('keeps actual approval and refund events in order across stream replays', () 
 	send('3', 'intent.settled');
 	expect(feed.rows[0]?.state).toBe('reversed');
 	expect(feed.rows[0]?.steps.map((s) => s.label)).toEqual([
-		'Gateway requested approval', 'Approval granted', 'Payment settled', 'Refund requested', 'Payment refunded'
+		'Rules requested approval', 'Approval granted', 'Payment settled', 'Refund requested', 'Payment refunded'
 	]);
 	feed.stop();
 	expect(feed.rows).toHaveLength(0);

@@ -3,6 +3,7 @@
 
     pip install cryptography
     python scripts/verify_receipt.py receipt.json <public key, base64>
+    python scripts/verify_receipt.py browser-demo.json --sandbox
 
 The public key is served at GET /v1/receipts/key. The script checks that the
 receipt names this key, that the Ed25519 signature covers the canonical form
@@ -46,10 +47,17 @@ def row_hash(intent_id: str, row: dict) -> str:
     return h.hexdigest()
 
 
-def verify(doc: dict, public_key: bytes) -> list[str]:
+def verify(doc: dict, public_key: bytes, *, sandbox: bool = False) -> list[str]:
     """Return a list of problems; empty means the receipt is valid."""
-    if doc.get("key_id") != key_id(public_key):
-        return [f"signed with key {doc.get('key_id')}, not {key_id(public_key)}"]
+    expected = key_id(public_key)
+    if sandbox:
+        expected = expected.replace("gw_", "sbx_", 1)
+        if doc.get("receipt", {}).get("version") != "piegen.sandbox.receipt.v1":
+            return ["expected a browser sandbox receipt"]
+    elif doc.get("receipt", {}).get("version") == "piegen.sandbox.receipt.v1":
+        return ["browser simulation requires --sandbox"]
+    if doc.get("key_id") != expected:
+        return [f"signed with key {doc.get('key_id')}, not {expected}"]
     receipt = doc["receipt"]
     try:
         Ed25519PublicKey.from_public_bytes(public_key).verify(
@@ -70,16 +78,21 @@ def verify(doc: dict, public_key: bytes) -> list[str]:
 def main() -> int:
     if len(sys.argv) != 3:
         print(__doc__.strip().splitlines()[0])
-        print("usage: verify_receipt.py RECEIPT.json PUBLIC_KEY_BASE64")
+        print("usage: verify_receipt.py RECEIPT.json PUBLIC_KEY_BASE64_OR_--sandbox")
         return 2
     with open(sys.argv[1], encoding="utf-8") as f:
         doc = json.load(f)
-    problems = verify(doc, base64.b64decode(sys.argv[2]))
+    sandbox = sys.argv[2] == "--sandbox"
+    key = doc["public_key"] if sandbox else sys.argv[2]
+    problems = verify(doc, base64.b64decode(key), sandbox=sandbox)
     if problems:
         for p in problems:
             print("INVALID:", p)
         return 1
     r = doc["receipt"]
+    if sandbox:
+        print(f"SIMULATION: self-signed document checks out, {r['state']}, {len(r['ledger'])} ledger rows. No proof of payment.")
+        return 0
     verdict = (r.get("decision") or {}).get("verdict", "undecided")
     print(f"VALID: {r['intent_id']} paid {r['amount_paise'] / 100:.2f} INR to {r['payee_vpa']}, "
           f"state {r['state']}, decision {verdict}, {len(r['ledger'])} ledger row(s), issued {r['issued_at']}")

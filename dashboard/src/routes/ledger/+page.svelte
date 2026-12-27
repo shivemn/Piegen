@@ -2,7 +2,7 @@
 	import type { LedgerCheck, LedgerRow } from '#lib/api.js';
 	import { problem, withGaps } from '#lib/chain.js';
 	import { rupees } from '#lib/money.js';
-	import { session } from '#lib/session.svelte.js';
+	import { PAGES, isSandbox, session } from '#lib/session.svelte.js';
 
 	const PAGE = 50;
 	let check = $state<LedgerCheck | null>(null);
@@ -76,8 +76,7 @@
 
 <h1 class="title text-4xl">Ledger</h1>
 <p class="mt-3 max-w-xl text-slate">
-	Every payment event is chained to the one before it by a hash, so an edited or deleted row breaks the chain. Each row below is rechecked as it's
-	read.
+	Each payment event links to the previous one. The check recalculates each hash and verifies the links between the available rows.
 </p>
 
 <button class="mt-8 rounded-md bg-ink px-4 py-2.5 font-semibold text-paper hover:bg-ink-soft disabled:opacity-60" onclick={verify}
@@ -154,8 +153,12 @@
 				onclick={older}>{loadingMore ? 'Loading…' : 'Show older rows'}</button>
 		{/if}
 		<p class="mt-6 max-w-2xl text-sm text-slate">
+			{#if PAGES && isSandbox(session.user?.id)}
+				Your browser signs these simulated receipts with a temporary key. The included public key lets you check the file for changes. It cannot prove a real payment.
+			{:else}
 			A receipt is signed by the gateway and carries the payment's ledger rows. Anyone can check it offline with
 			<code>scripts/verify_receipt.py</code> or <code>piegen-receipt</code> and the gateway's public key from <code>/v1/receipts/key</code>.
+			{/if}
 		</p>
 	{/if}
 </section>

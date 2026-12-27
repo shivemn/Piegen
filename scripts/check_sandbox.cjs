@@ -6,12 +6,25 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 async function check(browser) {
-	const site = 'https://piegen.pages.dev';
-	const gateway = 'https://piegen-gateway.onrender.com';
+	const site = process.env.PIEGEN_LOCAL_PAGES === '1' ? 'http://127.0.0.1:8788' : 'https://piegen.pages.dev';
+	const endpoint = site + '/sandbox/checkout';
+	const health = await browser.newContext();
+	const status = await health.request.get(site + '/sandbox/health');
+	assert.equal((await status.json()).service, 'piegen-pages');
+	await health.close();
 	const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
 	page.setDefaultTimeout(100_000);
 	const errors = [];
 	page.on('pageerror', e => errors.push(e.name));
+	const orders = [];
+	page.on('request', r => {
+		const url = new URL(r.url());
+		if (url.protocol.startsWith('http') && url.origin !== site) errors.push('external request to ' + url.host);
+		if (r.method() === 'POST') {
+			if (r.url() !== endpoint) errors.push('unexpected POST ' + url.pathname);
+			else orders.push(r.postDataJSON());
+		}
+	});
 	const button = name => page.getByRole('button', { name, exact: true }).first();
 	const link = name => page.getByRole('link', { name, exact: true }).first().click();
 	const see = text => page.getByText(text, { exact: true }).first().waitFor();
@@ -43,8 +56,24 @@ async function check(browser) {
 	await capture('Sandbox-mobile');
 	await page.setViewportSize({ width: 1440, height: 950 });
 	const run = page.getByRole('button', { name: 'Run checkout' });
+	// Hold the response in Chrome until another page is open.
+	let release;
+	const held = new Promise(resolve => { release = resolve; });
+	await page.route(endpoint, async route => {
+		const response = await route.fetch({ maxRedirects: 0 });
+		await held;
+		await route.fulfill({ response });
+	}, { times: 1 });
+	const sent = page.waitForRequest(endpoint);
 	await run.first().click();
-	await page.getByText('What happened').waitFor();
+	await sent;
+	await link('Live feed');
+	await page.getByRole('heading', { name: 'Live feed' }).waitFor();
+	release();
+	await page.locator('[data-intent]').filter({ hasText: 'Paid' }).waitFor();
+	assert.equal(new URL(page.url()).pathname, '/');
+	await link('Try the agent');
+	await run.first().waitFor();
 	await run.nth(1).click();
 	await page.locator('[data-demo-payment="denied"]').first().waitFor();
 	await run.nth(2).click();
@@ -94,11 +123,9 @@ async function check(browser) {
 	await link('Mandates');
 	await link('New mandate');
 	await see('Within limits');
-	const endpoint = gateway + '/v1/mandates';
-	let posts = 0;
-	page.on('request', req => {
-		if (req.method() === 'POST' && req.url() === endpoint) posts++;
-	});
+	assert.equal(orders.length, 3);
+	for (const order of orders) assert.deepEqual(Object.keys(order).sort(),
+		['approvals', 'attempts', 'recentTotal', 'remaining', 'repeats', 'scenario']);
 	const amount = page.getByLabel('Purchase, ₹');
 	await amount.fill('500.01');
 	await see('Needs approval');
@@ -118,36 +145,29 @@ async function check(browser) {
 	await page.getByLabel('Assumed shop type').selectOption('groceries');
 	await page.getByRole('checkbox', { name: 'groceries' }).check();
 	await see('Within limits');
-	assert.equal(posts, 0);
+	assert.equal(orders.length, 3);
 	await page.getByLabel("What it's for").fill('Sandbox preview test');
 	await page.getByLabel('Ask me above').fill('500.01');
 
-	// Hold only this demo user's save response until Ledger has opened.
-	// The browser still sends a single signed request to the real sandbox.
-	let release;
-	const opened = new Promise(resolve => { release = resolve; });
-	await page.route(endpoint, async route => {
-		if (route.request().method() !== 'POST') return route.continue();
-		const response = await route.fetch({ maxRedirects: 0 });
-		await opened;
-		await route.fulfill({ response });
-	});
-	const saved = page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST');
-	const sent = page.waitForRequest(r => r.url() === endpoint && r.method() === 'POST');
 	await button('Sign and create').click();
-	await sent;
+	await page.getByRole('heading', { name: 'Sandbox preview test' }).waitFor();
+	assert.equal(orders.length, 3);
 	await link('Ledger');
 	await page.getByRole('heading', { name: 'Ledger' }).waitFor();
-	release();
-	assert.ok((await saved).ok());
-	assert.equal(posts, 1);
 	await page.getByText('Check the whole chain').click();
 	await page.getByText(/chain is intact/i).first().waitFor();
 	assert.equal(new URL(page.url()).pathname, '/ledger');
 	await capture('Piegen-ledger');
 	const [download] = await Promise.all([page.waitForEvent('download'), button('Download receipt').click()]);
 	const doc = JSON.parse(await fs.readFile(await download.path(), 'utf8'));
-	assert.equal(doc.receipt.version, 'piegen.receipt.v1');
+	assert.equal(doc.receipt.version, 'piegen.sandbox.receipt.v1');
+	assert.equal(doc.receipt.state, 'reversed');
+	const { subtle } = require('node:crypto');
+	const key = await subtle.importKey('raw', Buffer.from(doc.public_key, 'base64'), 'Ed25519', false, ['verify']);
+	const sorted = x => Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object'
+		? Object.fromEntries(Object.keys(x).sort().map(k => [k, sorted(x[k])])) : x;
+	assert.ok(await subtle.verify('Ed25519', key, Buffer.from(doc.signature, 'base64'),
+		Buffer.from(JSON.stringify(sorted(doc.receipt)))));
 	assert.ok(doc.signature && doc.receipt.ledger.length);
 	if (process.env.PIEGEN_RECEIPT_FILE) await download.saveAs(process.env.PIEGEN_RECEIPT_FILE);
 	await link('Mandates');
@@ -156,8 +176,10 @@ async function check(browser) {
 	await capture('Mandate-created');
 	await button('Sign out').click();
 	await see('Hidden request');
+	await page.reload();
+	await see('Hidden request');
 	assert.deepEqual(errors, []);
-	console.log('Passed local preview, delayed save, ledger, receipt download, signed terms and sign-out');
+	console.log('Passed local preview, delayed checkout, ledger, receipt download, signed terms and sign-out');
 }
 
 async function main() {

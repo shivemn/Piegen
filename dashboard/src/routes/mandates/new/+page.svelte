@@ -5,7 +5,7 @@
 	import type { Agent } from '#lib/api.js';
 	import { signingText, signMandate, type MandateTerms } from '#lib/mandate.js';
 	import { rupees } from '#lib/money.js';
-	import { session } from '#lib/session.svelte.js';
+	import { session, isSandbox, PAGES } from '#lib/session.svelte.js';
 
 	const CATEGORIES = ['groceries', 'pharmacy', 'electronics', 'marketplace'];
 
@@ -81,7 +81,7 @@
 
 <a href="/mandates" class="text-sm text-slate underline-offset-4 hover:underline">Mandates</a>
 <h1 class="title mt-2 text-4xl">New mandate</h1>
-<p class="mt-3 max-w-xl text-slate">Decide what one agent may spend. You sign the terms with your key; the gateway holds the agent to them.</p>
+<p class="mt-3 max-w-xl text-slate">Decide what one agent may spend. {#if PAGES && isSandbox(session.user?.id)}Your browser signs and saves this example. The three demo checkouts still use the starter mandate.{:else}You sign the terms with your key. The gateway holds the agent to them.{/if}</p>
 
 <div class="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
 	<div class="space-y-6">

@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import SignIn from '#lib/components/SignIn.svelte';
 	import { feed } from '#lib/feed.svelte.js';
-	import { isSandbox, session } from '#lib/session.svelte.js';
+	import { isSandbox, PAGES, session } from '#lib/session.svelte.js';
 	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
 
@@ -78,7 +78,7 @@
 			<div class="mx-auto max-w-5xl">
 				{#if isSandbox(session.user?.id)}
 					<p class="mb-8 rounded-xl border border-line bg-white px-4 py-3 text-sm text-slate">
-						<strong class="text-ink">Sandbox</strong> · Simulated payments · <span class="whitespace-nowrap">Resets at 3 am IST</span>
+						<strong class="text-ink">Sandbox</strong> · Simulated payments · {#if PAGES}Saved in this browser · {/if}<span class="whitespace-nowrap">Resets at 3 am IST</span>
 					</p>
 				{/if}
 				{@render children()}

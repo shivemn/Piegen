@@ -56,8 +56,7 @@ jobs:
         run: npm run build
       - name: Build public sandbox
         env:
-          VITE_PIEGEN_DEMO: "on"
-          VITE_PIEGEN_GATEWAY_URL: https://piegen-gateway.onrender.com
+          PIEGEN_PAGES: "1"
         run: npm run build
 
   mcp-server:

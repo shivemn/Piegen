@@ -9,8 +9,8 @@ interface Step {
 }
 
 const decisionLabel: Record<string, string> = {
-	allow: 'Gateway allowed the payment', deny: 'Gateway blocked the payment',
-	require_approval: 'Gateway requested approval'
+	allow: 'Rules allowed the payment', deny: 'Rules blocked the payment',
+	require_approval: 'Rules requested approval'
 };
 
 const eventLabel: Record<string, string> = {
