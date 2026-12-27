@@ -75,6 +75,10 @@ async function check(browser) {
 	await row.getByText('Approval granted').waitFor();
 	await row.getByText('Payment settled').waitFor();
 	await page.setViewportSize({ width: 375, height: 812 });
+	assert.ok(await search.evaluate(input => input.clientWidth >= 260), 'Mobile feed search is too narrow');
+	await search.fill('grocer@okaxis');
+	await row.getByText('Payment settled').waitFor();
+	await search.fill('');
 	await capture('Timeline-mobile');
 	await page.setViewportSize({ width: 1440, height: 950 });
 	await row.getByRole('link', { name: 'View agent and payments' }).click();

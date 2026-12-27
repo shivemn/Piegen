@@ -42,8 +42,8 @@
 	</p>
 {:else}
 	<div class="mt-6 flex flex-wrap items-center gap-3">
-		<input type="search" class="min-w-0 flex-1 rounded-lg border border-line bg-white px-4 py-2" aria-label="Search recent payments" placeholder="Find a payee, agent or payment" bind:value={search}/>
-		<select aria-label="Decision" class="rounded-lg border border-line bg-white px-3 py-2" bind:value={filter}>
+		<input type="search" class="min-w-0 w-full sm:w-auto sm:flex-1 rounded-lg border border-line bg-white px-4 py-2" aria-label="Search recent payments" placeholder="Find a payee, agent or payment" bind:value={search}/>
+		<select aria-label="Decision" class="min-w-0 max-w-full rounded-lg border border-line bg-white px-3 py-2" bind:value={filter}>
 			<option value="">All decisions</option>
 			<option value="allow">Allowed</option>
 			<option value="require_approval">Asked for approval</option>
