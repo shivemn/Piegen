@@ -52,7 +52,13 @@ export async function updateSandbox(record: Stored) {
 			const req = store.get('current');
 			req.onsuccess = () => {
 				if (req.result?.userId !== record.userId || !(Date.parse(record.expires ?? '') > Date.now())) transaction.abort();
-				else store.put(record, 'current');
+				else {
+					try { store.put(record, 'current'); }
+					catch (error) {
+						reject(error);
+						transaction.abort();
+					}
+				}
 			};
 			transaction.oncomplete = () => resolve();
 			transaction.onabort = () => reject(new Error('This sandbox is no longer active.'));

@@ -31,6 +31,15 @@ it('handles hidden, repeat, split and over-budget orders, limiting retries and a
 	expect(decide({ ...base, scenario: 'large', approvals: 5 })[0].reasons).toContain('approval_fatigue');
 });
 
+it('stores plain arrays when signed terms come from reactive form controls', async () => {
+	const { state, body, user_id } = await setup();
+	state.mandates = [];
+	await addMandate(state, user_id, {
+		...body, allowed_categories: new Proxy(body.allowed_categories, {}), allowed_payees: new Proxy(body.allowed_payees, {})
+	});
+	expect(structuredClone(state.mandates[0]).allowed_categories).toEqual(['groceries']);
+});
+
 it('rejects changes to signed mandates', async () => {
 	const { state, body, user_id } = await setup();
 	await expect(addMandate(state, user_id, { ...body, id: 'changed', total_cap_paise: 400000 })).rejects.toThrow('signed terms');

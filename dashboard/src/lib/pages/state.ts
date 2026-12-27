@@ -44,7 +44,8 @@ export async function addMandate(s: State, user: string, m: Awaited<ReturnType<t
 	const text = signingText(user, { ...m, valid_from: new Date(m.valid_from), valid_until: new Date(m.valid_until) });
 	const valid = await crypto.subtle.verify('Ed25519', s.publicKey, Uint8Array.from(atob(m.signature), c => c.charCodeAt(0)), new TextEncoder().encode(text));
 	if (!valid) throw new Error('The signed terms do not match.');
-	const item = { ...m, status: 'active', usable: true, held_paise: 0, spent_paise: 0, remaining_paise: m.total_cap_paise };
+	// Svelte form arrays may be reactive proxies. IndexedDB needs a plain snapshot.
+	const item = { ...m, allowed_categories: [...m.allowed_categories], allowed_payees: [...m.allowed_payees], status: 'active', usable: true, held_paise: 0, spent_paise: 0, remaining_paise: m.total_cap_paise };
 	s.mandates.push(item);
 	return item;
 }

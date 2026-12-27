@@ -150,7 +150,11 @@ async function check(browser) {
 	await page.getByLabel('Ask me above').fill('500.01');
 
 	await button('Sign and create').click();
-	await page.getByRole('heading', { name: 'Sandbox preview test' }).waitFor();
+	const saved = page.getByRole('heading', { name: 'Sandbox preview test' });
+	const error = page.getByRole('alert');
+	await saved.or(error).first().waitFor();
+	if (await error.count()) throw new Error(await error.first().innerText());
+	await saved.waitFor();
 	assert.equal(orders.length, 3);
 	await link('Ledger');
 	await page.getByRole('heading', { name: 'Ledger' }).waitFor();
