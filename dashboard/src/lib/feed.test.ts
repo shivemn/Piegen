@@ -48,3 +48,34 @@ describe('feed', () => {
 		expect(feed.waiting).toBe(0);
 	});
 });
+
+it('keeps actual approval and refund events in order across stream replays', () => {
+	feed.stop();
+	const first = decided({ state: 'pending_approval', verdict: 'require_approval' });
+	feed.apply(first);
+	const send = (id: string, type: string) => feed.apply({
+		id, event: 'piegen.' + type, data: JSON.stringify({ intent_id: 'int_1' })
+	});
+	send('2', 'approval.approved');
+	send('3', 'intent.settled');
+	send('4', 'reversal.started');
+	expect(feed.rows[0]?.state).toBe('settled');
+	send('5', 'intent.reversed');
+	feed.apply(first);
+	send('3', 'intent.settled');
+	expect(feed.rows[0]?.state).toBe('reversed');
+	expect(feed.rows[0]?.steps.map((s) => s.label)).toEqual([
+		'Gateway requested approval', 'Approval granted', 'Payment settled', 'Refund requested', 'Payment refunded'
+	]);
+	feed.stop();
+	expect(feed.rows).toHaveLength(0);
+});
+
+it('shows a failed refund without changing the settled payment or hiding the notice', () => {
+	feed.stop();
+	feed.apply(decided({ state: 'settled' }));
+	feed.apply({ id: '2', event: 'piegen.reversal.failed', data: JSON.stringify({ intent_id: 'int_1' }) });
+	expect(feed.rows[0]?.steps.at(-1)?.label).toBe('Refund failed');
+	expect(feed.rows[0]?.state).toBe('settled');
+	expect(feed.notices[0]?.text).toContain('refund failed');
+});

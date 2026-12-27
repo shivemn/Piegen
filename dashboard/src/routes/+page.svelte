@@ -74,6 +74,22 @@
 						</span>
 					{/if}
 				</span>
+				<details class="mt-1 min-w-0 text-sm sm:col-span-3">
+					<summary class="cursor-pointer font-medium text-slate hover:text-ink">Payment timeline</summary>
+					<ol class="my-3 ml-1 border-l border-line">
+						{#each r.steps as step, index}
+							<li class="relative py-1 pl-4">
+								<span class="absolute top-3 -left-1 size-2 rounded-full bg-ink"></span>
+								{step.label}
+								{#if index === 0 && r.decidedAt !== undefined}
+									<time class="ml-1 text-slate" datetime={new Date(r.decidedAt).toISOString()}>{new Date(r.decidedAt).toLocaleString('en-IN')}</time>
+								{/if}
+							</li>
+						{/each}
+					</ol>
+					<p class="break-all text-xs text-slate">Recent events for {r.id}</p>
+					<a href="/agents/{encodeURIComponent(r.agent)}" class="mt-2 inline-block underline underline-offset-4">View agent and payments</a>
+				</details>
 			</li>
 		{/each}
 	</ol>

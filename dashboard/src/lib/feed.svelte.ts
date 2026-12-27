@@ -3,7 +3,32 @@
 import type { Client } from './api.js';
 import { follow, type Status, type StreamEvent } from './sse.js';
 
+interface Step {
+	id: string;
+	label: string;
+}
+
+const decisionLabel: Record<string, string> = {
+	allow: 'Gateway allowed the payment', deny: 'Gateway blocked the payment',
+	require_approval: 'Gateway requested approval'
+};
+
+const eventLabel: Record<string, string> = {
+	'piegen.approval.approved': 'Approval granted',
+	'piegen.approval.denied': 'Approval denied',
+	'piegen.approval.expired': 'Approval expired',
+	'piegen.intent.submitted': 'Payment submitted',
+	'piegen.intent.pending_check': 'Confirmation pending',
+	'piegen.intent.settled': 'Payment settled',
+	'piegen.intent.failed': 'Payment failed',
+	'piegen.intent.expired': 'Payment expired',
+	'piegen.reversal.started': 'Refund requested',
+	'piegen.intent.reversed': 'Payment refunded',
+	'piegen.reversal.failed': 'Refund failed'
+};
+
 export interface Row {
+	steps: Step[];
 	id: string;
 	agent: string;
 	payee: string;
@@ -67,25 +92,35 @@ class Feed {
 		} catch {
 			return;
 		}
+		if (!p || typeof p !== 'object') return;
 		const now = Date.now();
 		if (e.event === 'piegen.intent.decided') {
+			// Replaying a decision must not overwrite later settlement or refund events.
+			if (!p.intent_id || this.rows.some((r) => r.id === p.intent_id)) return;
 			const decidedAt = Date.parse(p.decided_at);
 			const lag = Number.isNaN(decidedAt) ? Infinity : now - decidedAt;
 			const live = lag >= -1000 && lag < 5000; // arrived as it happened, not replayed history
 			const row: Row = {
+				steps: [{ id: e.id, label: decisionLabel[p.verdict] ?? 'Gateway decision' }],
 				id: p.intent_id, agent: p.agent_id, payee: p.payee_vpa ?? '', purpose: p.purpose ?? '', paise: p.amount_paise,
 				verdict: p.verdict, reasons: p.reasons ?? [], risk: p.risk_score ?? 0,
 				decidedAt: Number.isNaN(decidedAt) ? undefined : decidedAt,
 				latencyMs: typeof p.latency_ms === 'number' ? p.latency_ms : undefined,
 				shownAfterMs: live ? Math.max(0, lag) : undefined, state: p.state ?? '', fresh: live
 			};
-			this.rows = [row, ...this.rows.filter((r) => r.id !== row.id)].slice(0, MAX);
+			this.rows = [row, ...this.rows].slice(0, MAX);
 			return;
 		}
 		const state = stateOf(e.event, p);
-		if (state && p.intent_id) {
-			this.rows = this.rows.map((r) => (r.id === p.intent_id ? { ...r, state, fresh: false } : r));
-			return;
+		const label = eventLabel[e.event];
+		if (label && p.intent_id) {
+			const row = this.rows.find((r) => r.id === p.intent_id);
+			if (row) {
+				if (e.id && row.steps.some((step) => step.id === e.id)) return;
+				row.steps.push({ id: e.id, label });
+				if (state) row.state = state;
+				row.fresh = false;
+			}
 		}
 		const text = noticeOf(e.event, p);
 		if (text) this.notices = [{ id: e.id, at: now, text }, ...this.notices].slice(0, 20);
