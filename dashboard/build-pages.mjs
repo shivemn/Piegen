@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { build } from 'vite';
+import { execFileSync } from 'node:child_process';
 import ts from 'typescript';
 
 const pages = process.env.CF_PAGES === '1' || process.env.PIEGEN_PAGES === '1';
@@ -10,7 +10,9 @@ if (pages) {
 	process.env.VITE_PIEGEN_GATEWAY_URL = '';
 }
 
-await build();
+// Run the full Vite CLI so SvelteKit builds both environments and the SPA fallback.
+execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build'], { stdio: 'inherit' });
+await readFile('build/index.html', 'utf8');
 if (pages) {
 	const source = await readFile('src/lib/pages/worker.ts', 'utf8');
 	const { outputText } = ts.transpileModule(source, {
