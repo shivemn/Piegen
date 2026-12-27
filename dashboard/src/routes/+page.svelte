@@ -65,7 +65,7 @@
 					{/if}
 				</span>
 				<span class="text-sm sm:col-start-3 sm:row-start-1 sm:text-right">
-					<Verdict verdict={r.verdict} />{#if r.latencyMs !== undefined}<span class="text-slate"> in {ms(r.latencyMs)} ms</span>{/if}
+					<Verdict verdict={r.verdict} />{#if r.latencyMs !== undefined}<span class="ml-1 text-slate">in {ms(r.latencyMs)} ms</span>{/if}
 					{#if r.state === 'pending_approval'}<a href="/approvals" class="block font-semibold underline">Review payment →</a>{/if}
 					<span class="block text-slate">{stateText[r.state] ?? r.state}</span>
 					{#if r.decidedAt !== undefined}

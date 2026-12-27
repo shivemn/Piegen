@@ -1,7 +1,7 @@
 <script lang="ts">
 	import MandatePreview from '#lib/components/MandatePreview.svelte';
 	import { vpa, validRupees } from '#lib/simulation.js';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import type { Agent } from '#lib/api.js';
 	import { signingText, signMandate, type MandateTerms } from '#lib/mandate.js';
 	import { rupees } from '#lib/money.js';
@@ -54,15 +54,22 @@
 	);
 	const until = $derived(terms.valid_until.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }));
 
+	// An in-flight save may finish after the user has gone to another page.
+	let navigation = 0;
+	beforeNavigate(() => { navigation++; });
+
 	async function create(ev: SubmitEvent) {
 		ev.preventDefault();
 		if (busy || problems.length || !session.client || !session.user) return;
 		busy = true;
 		error = '';
 		try {
-			const body = await signMandate(session.client.signingKey, session.user.id, terms);
-			await session.client.saveMandate(body);
-			await goto('/mandates');
+			const started = navigation;
+			const client = session.client;
+			const body = await signMandate(client.signingKey, session.user.id, terms);
+			if (client !== session.client) return;
+			await client.saveMandate(body);
+			if (started === navigation && client === session.client) await goto('/mandates');
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
@@ -78,7 +85,7 @@
 
 <div class="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
 	<div class="space-y-6">
-		<form id="mandate" class="space-y-6" onsubmit={create}>
+		<form id="mandate" class="space-y-6" onsubmit={create} inert={busy} aria-busy={busy}>
 			<label class="block">
 				<span class="font-medium">Agent</span>
 				<select class="mt-1.5 w-full rounded-md border border-line bg-white px-3 py-2.5" bind:value={agentId} required>
