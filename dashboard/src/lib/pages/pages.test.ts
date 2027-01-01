@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { signMandate } from '../mandate.js';
-import { addMandate, apply, refund, review, starter, type State } from './state.js';
+import { addMandate, apply, checkOrderLimit, refund, review, starter, type State } from './state.js';
 import { checked, receipt } from './ledger.js';
 import worker, { decide } from './worker.js';
 
@@ -29,6 +29,13 @@ it('handles hidden, repeat, split and over-budget orders, limiting retries and a
 	expect(decide({ ...base, remaining: 16399 })[0].reasons).toContain('over_budget');
 	expect(decide({ ...base, attempts: 5 })[0].reasons).toContain('rate_limited');
 	expect(decide({ ...base, scenario: 'large', approvals: 5 })[0].reasons).toContain('approval_fatigue');
+});
+
+it('reserves both slots for hidden checkouts without blocking a final single order', () => {
+	expect(() => checkOrderLimit(98, 'hidden')).not.toThrow();
+	expect(() => checkOrderLimit(99, 'hidden')).toThrow('Not enough room');
+	expect(() => checkOrderLimit(99, 'basket')).not.toThrow();
+	expect(() => checkOrderLimit(100, 'large')).toThrow('Not enough room');
 });
 
 it('stores plain arrays when signed terms come from reactive form controls', async () => {

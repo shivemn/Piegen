@@ -21,6 +21,14 @@ export const now = () => new Date().toISOString();
 export const id = () => crypto.randomUUID().replaceAll('-', '').slice(0, 12);
 export const ttl = 600000;
 
+export function checkOrderLimit(used: number, scenario: string) {
+	// A hidden checkout records both the blocked request and the grocery order.
+	const needed = scenario === 'hidden' ? 2 : 1;
+	if (used + needed > 100) {
+		throw new Error('Not enough room for this checkout. Sign out to start a new sandbox.');
+	}
+}
+
 export function starter(time: number, suffix: string) {
 	// 03:00 India time is 21:30 UTC on the previous calendar day.
 	const tomorrow = Math.floor((time + 9000000) / 86400000 + 1) * 86400000 - 9000000;

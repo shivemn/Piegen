@@ -3,7 +3,7 @@ import * as keystore from '../keystore.js';
 import { signMandate } from '../mandate.js';
 import { checked, receipt } from './ledger.js';
 import { scenarios, type Context, type Outcome } from './worker.js';
-import { addMandate, apply, emit, id, now, refund, review, starter, ttl, type State } from './state.js';
+import { addMandate, apply, checkOrderLimit, emit, id, now, refund, review, starter, ttl, type State } from './state.js';
 
 async function pinHash(pin: string, salt: Uint8Array<ArrayBuffer>) {
 	const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
@@ -86,7 +86,7 @@ export class PagesClient extends Client {
 			const sc = required(scenarios.find(x => x.name === scenario));
 			const m = s.mandates[0];
 			if (!m.usable || s.agent.status !== 'active') throw new Error('This checkout needs an active agent and starter mandate.');
-			if (s.orders.length >= 100) throw new Error('Demo limit reached. Sign out to start a new sandbox.');
+			checkOrderLimit(s.orders.length, scenario);
 			const time = Date.now();
 			const recent = s.orders.filter(p => time - Date.parse(p.created_at) < ttl && ['settled', 'pending_approval'].includes(p.state));
 			const context: Context = {
